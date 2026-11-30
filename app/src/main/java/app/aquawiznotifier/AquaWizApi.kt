@@ -61,19 +61,8 @@ class AquaWizApi(
      * body: {"user":"<username>","token":{"access_token":"<access_token>"}}
      */
     fun rawAllFields(session: Session, serial: String): String {
-        val encodedSerial = URLEncoder.encode(serial.trim().uppercase(), StandardCharsets.UTF_8.toString()).replace("+", "%20")
-        val body = JSONObject()
-            .put("user", session.username)
-            .put("token", JSONObject().put("access_token", session.accessToken))
-            .toString()
         val raw = try {
-            request(
-                "POST",
-                "$baseUrl/api/v1/KH/$encodedSerial/all_field",
-                token = session.accessToken,
-                body = body,
-                serial = serial,
-            )
+            statusRequest(session, serial, plural = false)
         } catch (error: ApiException) {
             if (error.status == 401 || error.status == 403) probeGraphAfterSettingsRejection(session, serial, error.status)
             throw error
@@ -82,6 +71,45 @@ class AquaWizApi(
         diagnostic(JSONObject().put("type", "settings-parse").put("serial", serial)
             .put("identified", DeviceSummaryJson.parse(raw, serial) != null))
         return raw
+    }
+
+    private fun statusRequest(session: Session, serial: String, plural: Boolean): String {
+        val encodedSerial = URLEncoder.encode(serial.trim().uppercase(), StandardCharsets.UTF_8.toString()).replace("+", "%20")
+        val body = JSONObject().put("user", session.username)
+            .put("token", JSONObject().put("access_token", session.accessToken)).toString()
+        val endpoint = if (plural) "all_fields" else "all_field"
+        return request("POST", "$baseUrl/api/v1/KH/$encodedSerial/$endpoint", session.accessToken, body, serial)
+    }
+
+    /** Diagnostic export only. Two independent reads; no graph probe, login, settings or history writes. */
+    fun captureStatusEndpointComparison(session: Session, serial: String) {
+        if (!diagnostics) return
+        fun read(plural: Boolean): JSONObject {
+            val result = JSONObject().put("endpoint", if (plural) "all_fields" else "all_field")
+            try {
+                val raw = statusRequest(session, serial, plural)
+                result.put("success", true).put("body", DiagnosticRedaction.body(raw, session.accessToken))
+            } catch (error: Exception) {
+                result.put("success", false).put("httpStatus", (error as? ApiException)?.status ?: JSONObject.NULL)
+                    .put("errorType", error.javaClass.simpleName)
+            }
+            return result
+        }
+        val legacy = read(false)
+        val plural = read(true)
+        val record = JSONObject().put("type", "status-endpoint-comparison").put("serial", serial)
+            .put("legacy", legacy).put("plural", plural)
+        val a = legacy.optJSONObject("body")
+        val b = plural.optJSONObject("body")
+        if (legacy.optBoolean("success") && plural.optBoolean("success") && a != null && b != null &&
+            !a.has("omitted") && !b.has("omitted")) {
+            val oldKeys = a.keys().asSequence().toSet()
+            val newKeys = b.keys().asSequence().toSet()
+            record.put("addedFields", JSONArray((newKeys - oldKeys).sorted()))
+                .put("removedFields", JSONArray((oldKeys - newKeys).sorted()))
+                .put("changedFields", JSONArray((oldKeys intersect newKeys).filter { a.opt(it).toString() != b.opt(it).toString() }.sorted()))
+        }
+        diagnostic(record)
     }
 
     /** One read-only comparison, never a login, write retry, or replacement for the original error. */

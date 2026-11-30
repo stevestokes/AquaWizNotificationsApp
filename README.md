@@ -408,3 +408,7 @@ Includes the controller settings label fix:
 ## 0.8.23 Compact chart summary
 
 A single line above the graph shows the last 24 hours’ saved KH range and the percentage of readings within the controller’s current target bounds. The window remains 24 hours when changing chart ranges. Today’s dosing stays in its existing hero card. Calculations use locally retained raw measurements, with no extra server requests. Missing readings or target bounds show as unavailable. The summary supports light/dark mode and wraps with larger accessibility text.
+
+## 0.8.24-diagnostic Status endpoint comparison
+
+Signed diagnostic prerelease. Config → Compare endpoints & export support data reads `/all_field` and the newer official app’s `/all_fields` once each using the existing session. The support JSON includes both redacted HTTP responses, each result, and added/removed/changed top-level field names. Compare while the hardware display shows a known step, then repeat when it changes. No comparison result is imported into settings, history, or chart data; no controller configuration is written and no automatic login is attempted. Public builds keep their existing export-only behavior. This build does not establish that live test steps are available in the cloud; the captured responses are needed to determine that. Public release stays v0.8.23.

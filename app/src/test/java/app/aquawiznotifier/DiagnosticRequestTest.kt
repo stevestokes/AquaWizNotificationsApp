@@ -111,4 +111,56 @@ class DiagnosticRequestTest {
         }
     }
 
+    @Test fun statusComparisonUsesBothReadEndpointsSameSessionAndRedactsResults() {
+        val records = mutableListOf<JSONObject>()
+        val urls = mutableListOf<String>()
+        val connections = mutableListOf<Connection>()
+        val api = AquaWizApi("https://example.invalid", { records.add(it) }, "status-endpoint-comparison", true, { url ->
+            urls.add(url)
+            Connection(200, if (url.endsWith("/all_fields"))
+                """{"field8":8500,"extra_state":12,"user":"private-user","access_token":"echo-secret"}""" else
+                """{"field8":8000,"legacy_only":1,"user":"private-user","access_token":"echo-secret"}""")
+                .also { connections.add(it) }
+        })
+        api.captureStatusEndpointComparison(Session("private-user", "echo-secret", emptyList()), " kh1-a ")
+        assertEquals(listOf("https://example.invalid/api/v1/KH/KH1-A/all_field", "https://example.invalid/api/v1/KH/KH1-A/all_fields"), urls)
+        assertEquals(2, connections.size)
+        connections.forEach {
+            assertEquals("POST", it.requestMethod)
+            assertEquals("Bearer echo-secret", it.getRequestProperty("Authorization"))
+            val body = JSONObject(it.sent.toString())
+            assertEquals("private-user", body.getString("user"))
+            assertEquals("echo-secret", body.getJSONObject("token").getString("access_token"))
+        }
+        val record = records.single { it.optString("type") == "status-endpoint-comparison" }
+        assertEquals("extra_state", record.getJSONArray("addedFields").getString(0))
+        assertEquals("legacy_only", record.getJSONArray("removedFields").getString(0))
+        assertEquals("field8", record.getJSONArray("changedFields").getString(0))
+        assertTrue(record.getJSONObject("plural").getBoolean("success"))
+        assertFalse(records.joinToString().contains("private-user"))
+        assertFalse(records.joinToString().contains("echo-secret"))
+        assertFalse(records.any { it.optString("type") == "auth-endpoint-comparison" })
+    }
+    @Test fun comparisonPreservesEachFailureAndPublicBuildMakesNoRequests() {
+        val records = mutableListOf<JSONObject>()
+        val urls = mutableListOf<String>()
+        val api = AquaWizApi("https://example.invalid", { records.add(it) }, "status-endpoint-comparison", true, { url ->
+            urls.add(url)
+            if (url.endsWith("/all_fields")) throw java.io.IOException("echo-secret")
+            Connection(401, """{"message":"Wrong password","access_token":"echo-secret"}""")
+        })
+        api.captureStatusEndpointComparison(Session("user", "echo-secret", emptyList()), "KH-A")
+        assertEquals(2, urls.size)
+        val record = records.last()
+        assertEquals("status-endpoint-comparison", record.getString("type"))
+        assertEquals(401, record.getJSONObject("legacy").getInt("httpStatus"))
+        assertFalse(record.getJSONObject("plural").getBoolean("success"))
+        assertEquals("IOException", record.getJSONObject("plural").getString("errorType"))
+        assertFalse(record.has("addedFields"))
+        assertFalse(records.joinToString().contains("echo-secret"))
+        val publicApi = AquaWizApi("https://example.invalid", { fail("Unexpected capture") }, "public", false,
+            { fail("Unexpected network request"); Connection(200, "{}") })
+        publicApi.captureStatusEndpointComparison(Session("user", "secret", emptyList()), "KH-A")
+    }
+
 }

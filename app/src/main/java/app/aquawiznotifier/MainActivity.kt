@@ -125,12 +125,24 @@ class MainActivity : Activity() {
     private fun exportSupportData() {
         if (supportExportInFlight || supportExportFile != null) return
         supportExportInFlight = true
-        Toast.makeText(this, "Preparing support data…", Toast.LENGTH_SHORT).show()
+        val compareEndpoints = BuildConfig.VERSION_NAME.contains("diagnostic")
+        Toast.makeText(this, if (compareEndpoints) "Comparing status endpoints…" else "Preparing support data…", Toast.LENGTH_SHORT).show()
         thread(name = "AquaWizSupportExport") {
             val result = runCatching {
+                if (compareEndpoints) {
+                    val session = store.session()
+                    val serial = store.selectedDevice()
+                    if (session != null && !serial.isNullOrBlank()) {
+                        AquaWizApi(store.baseUrl(), store::captureIngestion, "status-endpoint-comparison")
+                            .captureStatusEndpointComparison(session, serial)
+                    } else {
+                        store.captureIngestion(org.json.JSONObject().put("type", "status-endpoint-comparison")
+                            .put("skipped", "No saved session or selected controller"))
+                    }
+                }
                 val raw = store.supportData()
                 check(org.json.JSONObject(raw).getJSONArray("captures").length() > 0)
-                // Export retained, redacted evidence without refetching the server.
+                // Public builds export retained evidence only; diagnostic builds also compare status endpoints.
                 File.createTempFile("support-export-", ".json", cacheDir).apply { writeText(raw, Charsets.UTF_8) }
             }
             runOnUiThread {
@@ -435,7 +447,7 @@ class MainActivity : Activity() {
         actions.addView(AwUi.button(this, "Check for updates").apply {
             setOnClickListener { store.appendActivity("Manual update check queued"); UpdateChecker.checkNow(this@MainActivity); toast("Update check queued"); updateStatus() }
         }, full())
-        actions.addView(AwUi.button(this, "Export support data").apply {
+        actions.addView(AwUi.button(this, if (BuildConfig.VERSION_NAME.contains("diagnostic")) "Compare endpoints & export support data" else "Export support data").apply {
             setOnClickListener { exportSupportData() }
         }, full())
         actions.addView(AwUi.button(this, "Stop & disconnect").apply {
