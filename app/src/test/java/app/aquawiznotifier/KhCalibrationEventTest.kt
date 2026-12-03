@@ -51,14 +51,15 @@ class KhCalibrationEventTest {
         adapter.submit(listOf("KH1-A" to m))
         assertEquals(2, adapter.count)
         assertNull(adapter.measurementAt(0)); assertFalse(adapter.isEnabled(0))
-        val eventRow = adapter.getView(0, null, null) as TextView
+        val eventView = adapter.getView(0, null, null)
+        val eventRow = eventView.findViewWithTag<TextView>("calibration_event")
         assertTrue(eventRow.text.contains("8.30"))
         assertEquals(AwUi.CALIBRATION, eventRow.currentTextColor)
         assertEquals(m, adapter.measurementAt(1)!!.second); assertTrue(adapter.isEnabled(1))
         store.recordKhCalibration("KH1-A", 0.0, at.plusSeconds(1))
         adapter.submit(listOf("KH1-A" to m))
         assertEquals(3, adapter.count)
-        assertTrue((adapter.getView(0, eventRow, null) as TextView).text.contains("disabled"))
+        assertTrue(adapter.getView(0, eventView, null).findViewWithTag<TextView>("calibration_event").text.contains("disabled"))
     }
     @Test fun graphIncludesLaterAdjustmentAndCanInspectItWithKhHidden() {
         val chart = HomeChartView(context)

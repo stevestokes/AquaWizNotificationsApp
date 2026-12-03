@@ -91,7 +91,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
             callbacks.forEach { it("Connection changed; showing saved readings") }
         }
         val serial = store.selectedDevice().orEmpty()
-        val all = store.measurementHistory().filter { it.first.equals(serial, true) }.map { it.second }
+        val all = store.activeMeasurementHistory().filter { it.first.equals(serial, true) }.map { it.second }
         val latest = all.maxByOrNull { it.measuredAt }
         val summary = store.deviceSummary(serial)
         khTime.text = latest?.let { AppDates.format(it.measuredAt) } ?: "No reading yet"
@@ -123,12 +123,19 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         dosingSparkline.setMeasurements(todayReadings)
         val since = now.minusSeconds(selectedRange.seconds)
         val displayed = HistoryMerge.merge((all + (if (pointsDevice == serial) points else emptyList()))
-            .map { serial to it }).map { it.second }.filter { !it.measuredAt.isBefore(since) }.sortedBy { it.measuredAt }
+            .map { serial to it }).map { it.second }.filter { !it.measuredAt.isBefore(since) && !store.isMeasurementDeleted(serial, it) }.sortedBy { it.measuredAt }
         chart.setOverview(selectedRange != Range.DAY)
-        chart.setCalibrations(store.calibrationEvents(serial).filter { !it.recordedAt.isBefore(since) })
+        chart.setCalibrations(store.calibrationEvents(serial).filter { !it.recordedAt.isBefore(since) && store.calibrationHistoryKey(it) !in store.deletedHistoryRecords() })
         chart.setMeasurements(displayed, summary?.khLow, summary?.khHigh, summary?.khTarget)
-        val signature = displayed.lastOrNull()?.toString() + selectedRange.name + serial
-        if (signature != displaySignature) { displayed.lastOrNull()?.let(::showSelected); displaySignature = signature }
+        val signature = displayed.lastOrNull()?.toString() + selectedRange.name + serial + store.deletedHistoryRecords().sorted().toString()
+        // Reset inspection after local edits, including deletion of the selected point.
+        if (signature != displaySignature) {
+            displayed.lastOrNull()?.let(::showSelected) ?: run {
+                selectedTime.text = "No readings in this range"
+                toggles.forEach { (series, toggle) -> toggle.text = series.label + " —" }
+            }
+            displaySignature = signature
+        }
         buttons.forEach { (range, button) -> button.isSelected = range == selectedRange; AwUi.styleButton(button, range == selectedRange) }
     }
     private fun buildSummary() {

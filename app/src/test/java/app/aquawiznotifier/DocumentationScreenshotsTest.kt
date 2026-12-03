@@ -45,6 +45,8 @@ class DocumentationScreenshotsTest {
                     doseMl = if (i % 4 == 0) 2.5 else 1.0))
             }
             store.recordKhCalibration(serial, 8.25, now.minusSeconds(5400))
+            val excluded = store.measurementHistory()[1].second
+            store.setHistoryRecordDeleted(store.measurementHistoryKey(serial, excluded), true)
             fun field(name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
             fun invoke(name: String) = MainActivity::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(activity)
             field("store").set(activity, store)

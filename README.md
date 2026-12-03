@@ -233,8 +233,8 @@ The repository must be **public** and have at least one published GitHub Release
 Every installable release must increment:
 
 ```kotlin
-versionCode = 36
-versionName = "0.8.23"
+versionCode = 38
+versionName = "0.8.24"
 ```
 
 Future releases must use the **same Android signing key**. Otherwise Android will reject the new APK as an update to the installed app.
@@ -412,3 +412,7 @@ A single line above the graph shows the last 24 hours’ saved KH range and the 
 ## 0.8.24-diagnostic Status endpoint comparison
 
 Signed diagnostic prerelease. Config → Compare endpoints & export support data reads `/all_field` and the newer official app’s `/all_fields` once each using the existing session. The support JSON includes both redacted HTTP responses, each result, and added/removed/changed top-level field names. Compare while the hardware display shows a known step, then repeat when it changes. No comparison result is imported into settings, history, or chart data; no controller configuration is written and no automatic login is attempted. Public builds keep their existing export-only behavior. This build does not establish that live test steps are available in the cloud; the captured responses are needed to determine that. Public release stays v0.8.23.
+
+## 0.8.24 Delete and restore history records
+
+Each measurement and local calibration row in History has a Delete action. Deleting keeps the row visible with strikethrough text and replaces Delete with Restore. Deleted records are excluded from the graph and calibration markers; deleted measurements are also excluded from Home readings, the 24-hour summary, and today’s dosing display/sparkline. Local deletion survives restarts, signed upgrades, and server refreshes, and never deletes or changes AquaWiz server data. Notes and polling anchors are preserved. Tap Restore to include a record again. This public release keeps diagnostic endpoint comparison and expanded HTTP logging disabled.

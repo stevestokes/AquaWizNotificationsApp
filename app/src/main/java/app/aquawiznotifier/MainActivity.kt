@@ -316,7 +316,10 @@ class MainActivity : Activity() {
         root.addView(AwUi.label(this, "History", 24f, true), full())
         historySummary = AwUi.label(this, "", 12f).apply { setTextColor(AwUi.MUTED) }
         root.addView(historySummary, full().apply { bottomMargin = dp(12) })
-        historyAdapter = HistoryAdapter(this, store)
+        historyAdapter = HistoryAdapter(this, store) {
+            updateHistory()
+            homeSection.refreshFromLocal()
+        }
         historyList = ListView(this).apply {
             adapter = historyAdapter; dividerHeight = 0; selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             background = AwUi.surface(this@MainActivity, radius = 14, border = false); clipToOutline = true
@@ -716,7 +719,12 @@ class MainActivity : Activity() {
         if (::historyAdapter.isInitialized) {
             val readings = store.measurementHistory()
             historyAdapter.submit(readings)
-            historySummary.text = readings.size.toString() + " readings · " + store.calibrationEvents().size + " calibrations · Newest first"
+            val events = store.calibrationEvents()
+            val deleted = store.deletedHistoryRecords()
+            val deletedCount = readings.count { (serial, m) -> store.measurementHistoryKey(serial, m) in deleted } +
+                events.count { store.calibrationHistoryKey(it) in deleted }
+            historySummary.text = readings.size.toString() + " readings · " + events.size + " calibrations" +
+                (if (deletedCount > 0) " · $deletedCount deleted" else "") + " · Newest first"
         }
     }
 

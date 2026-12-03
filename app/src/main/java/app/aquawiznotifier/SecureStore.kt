@@ -20,6 +20,7 @@ class SecureStore(context: Context) {
     private val confirmedDailySummaries by lazy { captures.confirmedDailySummaryIdentities() }
     fun captureIngestion(record: JSONObject) = captures.record(record)
     fun supportData(): String = JSONObject(captures.export(selectedDevice(), BuildConfig.VERSION_NAME))
+        .put("deletedHistoryRecords", JSONArray(deletedHistoryRecords().sorted()))
         .put("diagnosticBuild", BuildConfig.VERSION_NAME.contains("diagnostic"))
         .put("calibrations", JSONArray(calibrationEvents(selectedDevice()).map { it.toJson() }))
         .put("state", JSONObject().put("authPaused", authPaused()).put("hasSession", session() != null)
@@ -204,6 +205,27 @@ class SecureStore(context: Context) {
         prefs.edit().apply {
             if (note.isBlank()) remove(key) else putString(key, note.trim())
         }.apply()
+    }
+
+    fun measurementHistoryKey(serial: String, measurement: Measurement) = "measurement|" + HistoryMerge.readingKey(serial, measurement)
+    fun calibrationHistoryKey(event: KhCalibrationEvent) = "calibration|" + event.serial.trim().uppercase(java.util.Locale.ROOT) + "|" + event.id
+    fun deletedHistoryRecords(): Set<String> = synchronized(historyLock) {
+        prefs.getStringSet("deleted_history_records", emptySet()).orEmpty().toSet()
+    }
+    fun isMeasurementDeleted(serial: String, measurement: Measurement) = measurementHistoryKey(serial, measurement) in deletedHistoryRecords()
+    fun setHistoryRecordDeleted(key: String, deleted: Boolean) {
+        require(key.startsWith("measurement|") || key.startsWith("calibration|"))
+        synchronized(historyLock) {
+            val keys = deletedHistoryRecords().toMutableSet()
+            val changed = if (deleted) keys.add(key) else keys.remove(key)
+            if (!changed) return
+            prefs.edit().putStringSet("deleted_history_records", keys).apply()
+        }
+        appendActivity((if (deleted) "Deleted locally from chart: " else "Restored to chart: ") + key)
+    }
+    fun activeMeasurementHistory(): List<Pair<String, Measurement>> {
+        val deleted = deletedHistoryRecords()
+        return measurementHistory().filter { (serial, m) -> measurementHistoryKey(serial, m) !in deleted }
     }
 
     fun saveMeasurements(serial: String, measurements: List<Measurement>) {
