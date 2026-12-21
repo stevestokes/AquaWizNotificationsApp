@@ -233,8 +233,8 @@ The repository must be **public** and have at least one published GitHub Release
 Every installable release must increment:
 
 ```kotlin
-versionCode = 38
-versionName = "0.8.24"
+versionCode = 39
+versionName = "0.8.25"
 ```
 
 Future releases must use the **same Android signing key**. Otherwise Android will reject the new APK as an update to the installed app.
@@ -281,6 +281,8 @@ The repository currently uses Android Gradle Plugin 9.4.0, Gradle 9.6.0, and Wor
 ## Security
 
 AquaWiz account identifiers and cloud token are stored in an AES-GCM encrypted blob protected by a non-exportable Android Keystore key. Android backup is disabled.
+
+If enabled, the optional Apex reader signs in to your configured Supabase project and reads telemetry. Reader tokens use Android Keystore encryption. Saved measurement history can include Apex snapshots.
 
 The project does not operate its own backend, notification relay, analytics service, or crash collector.
 
@@ -408,6 +410,17 @@ Includes the controller settings label fix:
 ## 0.8.23 Compact chart summary
 
 A single line above the graph shows the last 24 hours’ saved KH range and the percentage of readings within the controller’s current target bounds. The window remains 24 hours when changing chart ranges. Today’s dosing stays in its existing hero card. Calculations use locally retained raw measurements, with no extra server requests. Missing readings or target bounds show as unavailable. The summary supports light/dark mode and wraps with larger accessibility text.
+
+## 0.8.25 Apex and dashboard updates
+
+- Connect a Supabase reader in Config → Optional integrations. Both switches default to off. Existing AquaWiz users can keep their current setup.
+- See probe and Trident readings in a collapsible card below the Home graph. Plot Apex display pH alongside AquaWiz pH.
+- Select Trident alkalinity, calcium and magnesium independently for expanded KH alerts and chart lines. History saves available snapshots with new readings. Snapshot times indicate when Apex reported a value, not when Trident ran a test.
+- Reduce dashboard refreshes and chart drag work. Apex polling now follows the one-minute interval while Home is active.
+
+The optional integration requires a compatible collector, Supabase schema and reader account. This first version uses fixed Apex channel IDs. Verify your probe and module mappings before relying on the displayed values. No Apex connection is required for AquaWiz notifications.
+
+Install **AquaWizNotifier.apk** over the existing app to keep settings and local history.
 
 ## 0.8.24-diagnostic Status endpoint comparison
 
