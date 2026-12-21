@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private val supportExportRequest = 701
     private lateinit var store: SecureStore
 
+    private lateinit var reef: ReefPanel
     private lateinit var homeSection: HomeDashboardView
     private lateinit var homeRefresh: PullRefreshView
     private lateinit var historyShimmer: ShimmerLayout
@@ -64,6 +65,7 @@ class MainActivity : Activity() {
     private val refreshRunnable = object : Runnable {
         override fun run() {
             if (checkAppearance()) return
+        if (::reef.isInitialized) reef.resume()
             if (::status.isInitialized) updateStatus()
             if (::historyList.isInitialized && currentSection == "history") updateHistory()
             if (::homeSection.isInitialized && currentSection == "home") homeSection.refreshFromLocal()
@@ -113,6 +115,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         uiHandler.removeCallbacks(refreshRunnable)
+        if (::reef.isInitialized) reef.pause()
         super.onPause()
     }
 
@@ -221,7 +224,9 @@ class MainActivity : Activity() {
             val next = sections.indexOf(currentSection) + if (forward) 1 else -1
             sections.getOrNull(next)?.let(::showSection)
         }
+        reef = ReefPanel(this, store)
         homeSection = HomeDashboardView(this, store)
+        homeSection.addReefCard(reef.card)
         homeRefresh = PullRefreshView(this, { homeSection.canScrollVertically(-1) }, ::refreshMeasurements).apply {
             addView(homeSection, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -247,6 +252,7 @@ class MainActivity : Activity() {
         val contentWidth = (incoming.parent as? View)?.width ?: 0
         val animate = hasSelectedSection && previous != section && contentWidth > 0 && android.animation.ValueAnimator.areAnimatorsEnabled()
         currentSection = section
+        reef.section(section == "home")
         hasSelectedSection = true
         views.values.forEach { view ->
             view.animate().cancel(); view.animate().withEndAction(null)
@@ -407,6 +413,9 @@ class MainActivity : Activity() {
         account.addView(settings, full())
         root.addView(account, full().apply { bottomMargin = dp(12) })
 
+        val integrations = sectionCard("Optional integrations")
+        reef.configure(integrations)
+        root.addView(integrations, full().apply { bottomMargin = dp(12) })
         val appearance = sectionCard("Appearance")
         appearance.addView(AwUi.label(this, "Choose a fixed theme or follow your phone's dark mode setting.", 12f), full())
         val appearanceModes = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }

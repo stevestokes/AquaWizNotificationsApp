@@ -14,6 +14,10 @@ import java.time.ZoneId
 import kotlin.concurrent.thread
 
 class HomeDashboardView(context: Context, private val store: SecureStore) : ScrollView(context) {
+    internal fun addReefCard(view: View) {
+        root.addView(view,1,full().apply { bottomMargin = dp(8) })
+    }
+
     enum class Range(val label: String, val seconds: Long) {
         DAY("1D", 86400), THREE_DAYS("3D", 259200), WEEK("1W", 604800), MONTH("1M", 2592000), YEAR("1Y", 31536000)
     }

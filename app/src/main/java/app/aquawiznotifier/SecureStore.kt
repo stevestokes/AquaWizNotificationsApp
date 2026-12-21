@@ -67,6 +67,12 @@ class SecureStore(context: Context) {
         String(cipher.doFinal(data), Charsets.UTF_8)
     }.getOrNull()
 
+    internal fun reefSession(): String? = prefs.getString("reef_session",null)?.let(::decrypt)
+
+    internal fun saveReefSession(value: String?) {
+        prefs.edit().putString("reef_session", value?.let(::encrypt)).apply()
+    }
+
     fun saveSession(session: Session) {
         diagnosticEvent("session-saved")
         val json = JSONObject()
