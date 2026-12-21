@@ -56,6 +56,8 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     }
     private val selectedTime = label("", 12f, AwUi.MUTED)
     private val chart = HomeChartView(context)
+    private val tridentRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun apexEnabled() = context.getSharedPreferences("reef_options",0).getBoolean("apex",false)
     private val toggles = linkedMapOf<ChartSeries, CheckBox>()
     private val buttons = linkedMapOf<Range, Button>()
     private var selectedRange = runCatching { Range.valueOf(store.chartRange()) }.getOrDefault(Range.DAY)
@@ -76,7 +78,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) return
         val nonChartHeight = root.measuredHeight - chart.measuredHeight
-        val available = (measuredHeight - paddingTop - paddingBottom - nonChartHeight).coerceAtLeast(dp(160))
+        val available = (measuredHeight - paddingTop - paddingBottom - nonChartHeight).coerceAtLeast(dp(175 + chart.extraHeightDp))
         if (chart.layoutParams.height != available) {
             chart.layoutParams = chart.layoutParams.apply { height = available }
             // Measure once more to fill the remaining viewport; short screens can still scroll.
@@ -86,6 +88,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     fun onShown() { refreshFromLocal(); chart.revealLines(); refreshFromApi() }
     fun refreshAsync(done: (String) -> Unit) = refreshFromApi(force = true, onComplete = done)
     fun refreshFromLocal() {
+        if ((tridentRow.visibility == VISIBLE) != apexEnabled()) applyChartPreferences()
         val identity = Triple(store.baseUrl(), store.selectedDevice(), store.session()?.accessToken)
         if (identity != sessionIdentity) {
             readingPanels.forEach { it.isLoading = false }; settingsPanels.forEach { it.isLoading = false }
@@ -200,7 +203,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         card.addView(readingOverview, full())
         var row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         ChartSeries.values().forEachIndexed { index, series ->
-            if (index % 3 == 0 && index > 0) { card.addView(row); row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL } }
+            if (!series.trident && index % 3 == 0 && index > 0) { card.addView(row); row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL } }
             val check = CheckBox(context).apply {
                 text = series.label; textSize = 11f; setPadding(0, 0, 0, 0); minHeight = 0; minimumHeight = 0
                 setSingleLine(true); setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP); typeface = regular; setTextColor(series.color); buttonTintList = android.content.res.ColorStateList.valueOf(series.color)
@@ -215,9 +218,11 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
                 contentDescription = series.label + ", toggle line; long press to change line style"
             }
             toggles[series] = check
-            row.addView(check, LinearLayout.LayoutParams(0, dp(32), 1f))
+            (if (series.trident) tridentRow else row).addView(check, LinearLayout.LayoutParams(0, dp(32), 1f))
         }
         card.addView(row)
+        tridentRow.addView(AwUi.label(context,"Trident",11f,true),0,LinearLayout.LayoutParams(-2,-2).apply { gravity = Gravity.CENTER_VERTICAL })
+        card.addView(tridentRow)
         card.addView(selectedTime)
         chart.onSelected = ::showSelected
         chart.onCalibrationSelected = { event ->
@@ -247,9 +252,15 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     }
     private fun showSelected(m: Measurement) {
         selectedTime.text = AppDates.format(m.measuredAt)
-        toggles.forEach { (series, toggle) -> toggle.text = series.label + " " + (series.value(m)?.let { "%.2f".format(it) } ?: "—") }
+        toggles.forEach { (series, toggle) -> toggle.text = series.label + " " + (series.value(m)?.let { if (series.ppm) "%.0f".format(it) else "%.2f".format(it) } ?: "—") }
     }
-    private fun applyChartPreferences() = chart.setSeriesVisibility(ChartSeries.values().filter { store.chartVisible(it) }.toSet(), ChartSeries.values().associateWith { store.chartLineStyle(it) })
+    private fun applyChartPreferences() {
+        val enabled = apexEnabled()
+        tridentRow.visibility = if (enabled) VISIBLE else GONE
+        tridentRow.contentDescription = "Trident alkalinity, calcium and magnesium at AquaWiz notification time"
+        chart.setSeriesVisibility(ChartSeries.values().filter { (!it.trident || enabled) && store.chartVisible(it) }.toSet(),
+            ChartSeries.values().associateWith { store.chartLineStyle(it) })
+    }
     private fun refreshFromApi(force: Boolean = false, onComplete: ((String) -> Unit)? = null) {
         val session = store.session()
         val serial = store.selectedDevice()

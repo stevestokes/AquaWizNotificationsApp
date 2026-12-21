@@ -80,7 +80,9 @@ class HomeChartView(context: Context) : View(context) {
         override fun onDoubleTap(e: MotionEvent): Boolean { resetZoom(); return true }
     })
 
+    val extraHeightDp get() = visible.count { it.ppm } * 70
     fun setSeriesVisibility(series: Set<ChartSeries>, lineStyles: Map<ChartSeries, ChartLineStyle>) {
+        if (series != visible) requestLayout()
         visible = series
         styles = lineStyles
         invalidate()
@@ -109,7 +111,7 @@ class HomeChartView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val left = dp(44f); val right = plotRight()
-        val top = dp(38f); val bottom = height - dp(32f)
+        val top = dp(38f); val plotEnd = height - dp(32f); val bottom = plotEnd - dp(extraHeightDp.toFloat())
         if (right <= left || bottom <= top) return
         val window = if (items.isEmpty() && calibrations.isEmpty()) null else timeWindow()
         val inView = if (window == null) items else items.filterIndexed { index, m ->
@@ -125,7 +127,17 @@ class HomeChartView(context: Context) : View(context) {
         fun mapY(value: Double, bounds: Pair<Double, Double>, from: Float, to: Float) =
             to - (to - from) * ((value - bounds.first) / (bounds.second - bounds.first)).toFloat()
         fun y(value: Double) = mapY(value, primary, top, bottom)
+        val lanes = visible.filter { it.ppm }.sortedBy { it.ordinal }
+        fun laneTop(series: ChartSeries) = bottom + dp(16f + lanes.indexOf(series)*70f)
+        val scales = lanes.associateWith { series ->
+            val values = inView.mapNotNull { series.value(it) }.filter { it.isFinite() }
+            val lo = values.minOrNull() ?: 0.0
+            val hi = values.maxOrNull() ?: 0.0
+            val pad = max(1.0,(hi-lo)*0.1)
+            (lo-pad) to (hi+pad)
+        }
         fun seriesY(series: ChartSeries, value: Double) = when (series) {
+            ChartSeries.TRIDENT_CA, ChartSeries.TRIDENT_MG -> mapY(value,scales.getValue(series),laneTop(series),laneTop(series)+dp(48f))
             ChartSeries.DELTA, ChartSeries.DOSE -> mapY(value, secondary, top, bottom)
             else -> y(value)
         }
@@ -165,6 +177,20 @@ class HomeChartView(context: Context) : View(context) {
         val (minTime, maxTime) = timeWindow()
         fun xAt(time: Long) = left + (right - left) * ((time - minTime).toDouble() / max(1, maxTime - minTime)).toFloat()
         fun x(m: Measurement) = xAt(m.measuredAt.toEpochMilli())
+        for (series in lanes) {
+            val y0 = laneTop(series)
+            val (low,high) = scales.getValue(series)
+            axisPaint.color = series.color
+            canvas.drawText(series.label,dp(2f),y0+dp(19f),axisPaint)
+            canvas.drawText("ppm",dp(2f),y0+dp(34f),axisPaint)
+            canvas.drawText("%.0f".format(high),right+dp(6f),y0+dp(6f),axisPaint)
+            canvas.drawText("%.0f".format(low),right+dp(6f),y0+dp(48f),axisPaint)
+            canvas.drawLine(left,y0,right,y0,gridPaint)
+            canvas.drawLine(left,y0+dp(48f),right,y0+dp(48f),gridPaint)
+            if (inView.none { series.value(it)!=null })
+                canvas.drawText("No snapshots",left+dp(6f),y0+dp(28f),axisPaint)
+        }
+        axisPaint.color = AwUi.MUTED
         visible.forEach { series ->
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = series.color; style = Paint.Style.STROKE; strokeWidth = dp(2.5f)
@@ -176,7 +202,9 @@ class HomeChartView(context: Context) : View(context) {
                 }
             }
             canvas.save()
-            canvas.clipRect(left - dp(4f), top - dp(4f), left + (right - left) * reveal + dp(4f), bottom + dp(4f))
+            val y0 = if (series.ppm) laneTop(series) else top
+            val y1 = if (series.ppm) y0 + dp(48f) else bottom
+            canvas.clipRect(left - dp(4f), y0 - dp(4f), left + (right - left) * reveal + dp(4f), y1 + dp(4f))
             val path = Path()
             val group = mutableListOf<ChartCurve.Point>()
             fun finishGroup() {
@@ -195,7 +223,7 @@ class HomeChartView(context: Context) : View(context) {
                 if (value == null || !value.isFinite()) finishGroup()
                 else {
                     group += ChartCurve.Point(x(m).toDouble(), seriesY(series, value).toDouble())
-                    if (!overview) canvas.drawCircle(x(m), seriesY(series, value), dp(1.5f), paint)
+                    if (!overview || series.trident) canvas.drawCircle(x(m), seriesY(series, value), dp(1.5f), paint)
                 }
             }
             finishGroup()
@@ -206,8 +234,8 @@ class HomeChartView(context: Context) : View(context) {
             canvas.restore()
         }
         selected?.let {
-            canvas.save(); canvas.clipRect(left, top, right, bottom)
-            canvas.drawLine(x(items[it]), top, x(items[it]), bottom, markerPaint)
+            canvas.save(); canvas.clipRect(left, top, right, plotEnd)
+            canvas.drawLine(x(items[it]), top, x(items[it]), plotEnd, markerPaint)
             canvas.restore()
         }
         // Local events are annotations: never join them into the measurement series.
@@ -223,8 +251,8 @@ class HomeChartView(context: Context) : View(context) {
         val first = AppDates.format(java.time.Instant.ofEpochMilli(minTime))
         val last = AppDates.format(java.time.Instant.ofEpochMilli(maxTime))
         val fw = axisPaint.measureText(first); val lw = axisPaint.measureText(last)
-        canvas.drawText(first, left, bottom + dp(24f), axisPaint)
-        if (fw + lw + dp(10f) < right - left) canvas.drawText(last, right - lw, bottom + dp(24f), axisPaint)
+        canvas.drawText(first, left, plotEnd + dp(24f), axisPaint)
+        if (fw + lw + dp(10f) < right - left) canvas.drawText(last, right - lw, plotEnd + dp(24f), axisPaint)
     }
     private fun plotRight(): Float {
         val bounds = ChartBounds.secondary(items, visible)

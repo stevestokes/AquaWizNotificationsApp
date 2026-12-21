@@ -19,7 +19,7 @@ class HistoryAdapter(private val context: Context, private val store: SecureStor
     private var calibrations = emptyList<KhCalibrationEvent>()
     private var notes = emptyMap<String, String>()
     private var deletedKeys = emptySet<String>()
-    private data class Row(val date: TextView, val values: List<TextView>, val note: TextView, val action: Button)
+    private data class Row(val date: TextView, val values: List<TextView>, val note: TextView, val action: Button, val trident: TextView)
     fun submit(items: List<Pair<String, Measurement>>) {
         val updatedNotes = items.associate { (serial, m) -> HistoryMerge.readingKey(serial, m) to store.measurementNote(serial, m) }
         val events = store.calibrationEvents()
@@ -68,6 +68,11 @@ class HistoryAdapter(private val context: Context, private val store: SecureStor
         val key = store.measurementHistoryKey(serial, m)
         val deleted = key in deletedKeys
         bindAction(holder.action, key, "measurement", deleted)
+        val snapshot = m.trident
+        val detail = snapshot?.let { it.summary() + "  •  " + AppDates.format(it.at) }.orEmpty()
+        holder.trident.text = detail
+        holder.trident.visibility = if (detail.isBlank()) View.GONE else View.VISIBLE
+        strike(holder.trident,deleted)
         holder.note.text = note
         holder.note.visibility = if (note.isBlank()) View.GONE else View.VISIBLE
         holder.date.text = AppDates.format(m.measuredAt)
@@ -79,6 +84,7 @@ class HistoryAdapter(private val context: Context, private val store: SecureStor
         row.contentDescription = (if (deleted) "Deleted locally. " else "") + holder.date.text.toString() + ", KH " + values[0] +
             " dKH, pH " + values[1] + ", pH open air " + values[2] + ", delta pH " + values[3] + ", dose " + values[4] + " mL" +
             if (note.isBlank()) ". Tap to add a note" else ". Note: $note. Tap to edit note"
+        if (detail.isNotEmpty()) row.contentDescription = row.contentDescription.toString() + ". " + detail
         return row
     }
     private fun createRow() = LinearLayout(context).apply {
@@ -111,13 +117,15 @@ class HistoryAdapter(private val context: Context, private val store: SecureStor
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
         })
+        val trident = AwUi.label(context,"",12f,true).apply { setPadding(0,dp(6),0,0) }
+        addView(trident)
         val note = AwUi.label(context, "", 13f).apply {
             tag = "measurement_note"
             setTextColor(AwUi.MUTED)
             visibility = View.GONE
         }
         addView(note, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) })
-        tag = Row(date, values, note, action)
+        tag = Row(date, values, note, action, trident)
     }
     private fun actionButton() = AwUi.button(context, "Delete").apply {
         tag = "history_delete_restore"; textSize = 12f

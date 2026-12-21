@@ -69,7 +69,11 @@ class SecureStore(context: Context) {
 
     internal fun reefSession(): String? = prefs.getString("reef_session",null)?.let(::decrypt)
 
-    internal fun saveReefSession(value: String?) {
+    internal fun replaceReefSession(old: String, new: String): Boolean = synchronized(prefs) {
+        if (reefSession() != old) false else { saveReefSession(new); true }
+    }
+
+    internal fun saveReefSession(value: String?) = synchronized(prefs) {
         prefs.edit().putString("reef_session", value?.let(::encrypt)).apply()
     }
 
@@ -336,6 +340,7 @@ class SecureStore(context: Context) {
         .put("phOpenAir", m.phOpenAir)
         .put("deltaPh", m.deltaPh)
         .put("doseMl", m.doseMl)
+        .put("trident",m.trident?.json())
         .put("doseRawField26", m.doseRawField26).put("doseAmountPerDkh", m.doseAmountPerDkh).put("doseSchemaVersion", m.doseSchemaVersion)
 
     private fun parseMeasurementJson(j: JSONObject?): Pair<String, Measurement>? {
@@ -353,6 +358,7 @@ class SecureStore(context: Context) {
             phOpenAir = optDoubleOrNull("phOpenAir"),
             deltaPh = optDoubleOrNull("deltaPh"),
             doseMl = optDoubleOrNull("doseMl"),
+            trident = j.optJSONObject("trident")?.let { Trident.parse(it) },
             doseRawField26 = optDoubleOrNull("doseRawField26"), doseAmountPerDkh = optDoubleOrNull("doseAmountPerDkh"),
             doseSchemaVersion = j.optInt("doseSchemaVersion", if (j.optString("rawId").startsWith("graph:")) 1 else 2),
         )

@@ -441,6 +441,7 @@ class MainActivity : Activity() {
         deltaPhCheck = notificationToggle("ΔpH · pH difference") { store.setShowDeltaPh(it) }
         doseCheck = notificationToggle("Dose · mL") { store.setShowDoseMl(it) }
         notifications.addView(phOpenAirCheck, full()); notifications.addView(deltaPhCheck, full()); notifications.addView(doseCheck, full())
+        reef.notificationOptions(notifications)
         notifications.addView(AwUi.button(this, "Test notification").apply { setOnClickListener { Notifier.test(this@MainActivity) } }, full())
         root.addView(notifications, full().apply { bottomMargin = dp(12) })
 

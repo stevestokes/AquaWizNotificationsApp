@@ -36,7 +36,11 @@ object Notifier {
         ensureChannel(context)
         val store = SecureStore(context)
         val message = MeasurementNotification.text(serial, m, store.showPhOpenAir(), store.showDeltaPh(), store.showDoseMl())
-        val text = SpannableString(message).apply { setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        val options = context.getSharedPreferences("reef_options",0)
+        val extra = if (options.getBoolean("apex",false) && options.getBoolean("supabase",false))
+            m.trident?.summary { options.getBoolean("notify_"+it.name,false) }.orEmpty() else ""
+        val expanded = if (extra.isEmpty()) message else message+"\n"+extra
+        val text = SpannableString(expanded).apply { setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         val pending = PendingIntent.getActivity(
             context,
             1,
@@ -52,7 +56,7 @@ object Notifier {
             // CharSequence styling, even when the fallback text carries a bold span.
             .setStyle(android.app.Notification.DecoratedCustomViewStyle())
             .setCustomContentView(measurementView(context, R.layout.notification_measurement, message))
-            .setCustomBigContentView(measurementView(context, R.layout.notification_measurement_expanded, message))
+            .setCustomBigContentView(measurementView(context, R.layout.notification_measurement_expanded, expanded))
             .setCustomHeadsUpContentView(measurementView(context, R.layout.notification_measurement, message))
             .setOnlyAlertOnce(true)
             .setContentIntent(pending)
@@ -103,11 +107,20 @@ object Notifier {
     }
 
     fun test(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("reef_options",0)
+        if (prefs.getBoolean("apex",false) && prefs.getBoolean("supabase",false)) {
+            kotlin.concurrent.thread(name="test-notification") { sendTest(app) }
+        } else sendTest(app)
+    }
+
+    private fun sendTest(context: Context) {
+        val t = ReefReader.capture(context,SecureStore(context))
         val store = SecureStore(context)
         val stored = store.lastStoredMeasurement()
         if (stored != null) {
             val (serial, m) = stored
-            measurement(context, serial, m.copy(measuredAt = java.time.Instant.now(), rawId = "test"))
+            measurement(context, serial, m.copy(measuredAt = java.time.Instant.now(), rawId = "test", trident=t))
             return
         }
 
@@ -116,7 +129,7 @@ object Notifier {
             Measurement(8.24, java.time.Instant.now(), rawId = "test", ph = 8.17, phOpenAir = 8.28, deltaPh = -0.11, doseMl = 1.35),
             Measurement(8.05, java.time.Instant.now(), rawId = "test", ph = 8.26, phOpenAir = 8.34, deltaPh = -0.08, doseMl = 1.10),
         )
-        measurement(context, "KH1-00-00000", samples.random())
+        measurement(context, "KH1-00-00000", samples.random().copy(trident=t))
     }
 
 

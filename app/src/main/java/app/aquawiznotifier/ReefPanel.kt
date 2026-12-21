@@ -90,7 +90,32 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
         }
         reset()
     }
+    private var notificationOptions: View? = null
+
+    fun notificationOptions(box: LinearLayout) {
+        val fields = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+        fields.addView(label("Trident · add to KH alerts",14f,true))
+        fields.addView(label("All available values are saved in History. Choose which to show in expanded notifications.",12f))
+        for (series in ChartSeries.values().filter { it.trident }) {
+            fields.addView(CheckBox(host).apply {
+                text = when(series) {
+                    ChartSeries.TRIDENT_ALK -> "Alkalinity · dKH"
+                    ChartSeries.TRIDENT_CA -> "Calcium · ppm"
+                    else -> "Magnesium · ppm"
+                }
+                setTextColor(AwUi.INK)
+                val key = "notify_" + series.name
+                isChecked = prefs.getBoolean(key,false)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key,checked).apply() }
+            })
+        }
+        notificationOptions = fields
+        fields.visibility = if (apex.isChecked) View.VISIBLE else View.GONE
+        box.addView(fields)
+    }
+
     private fun reset() {
+        notificationOptions?.visibility = if (apex.isChecked) View.VISIBLE else View.GONE
         generation++
         handler.removeCallbacks(tick)
         metrics.removeAllViews()
@@ -139,17 +164,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     }
     private fun poll() {
         if(!active()) return
-        val raw=store.reefSession() ?: return reset()
-        val session=JSONObject(raw)
-        val api=ReefCloud(ReefProject(session.getString("ref"),session.getString("key")))
-        if(session.getLong("until") < Instant.now().epochSecond+90) {
-            request({ api.refresh(session.getString("refresh")) }, {
-                store.saveReefSession(it.toString())
-                poll()
-            }, { metrics.removeAllViews(); age.text=it })
-            return
-        }
-        request({ api.latest(session.getString("access")) }, { s ->
+        request({ ReefReader.read(store) }, { s ->
             metrics.removeAllViews()
             age.text="Snapshot · "+s.age(Instant.now())
             fun row(vararg cells: Pair<String,String>) {
