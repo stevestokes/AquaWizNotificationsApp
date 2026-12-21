@@ -67,6 +67,11 @@ class SecureStore(context: Context) {
         String(cipher.doFinal(data), Charsets.UTF_8)
     }.getOrNull()
 
+    internal fun observeChanges(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener, enable: Boolean) {
+        if (enable) prefs.registerOnSharedPreferenceChangeListener(listener)
+        else prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     internal fun reefSession(): String? = prefs.getString("reef_session",null)?.let(::decrypt)
 
     internal fun replaceReefSession(old: String, new: String): Boolean = synchronized(prefs) {

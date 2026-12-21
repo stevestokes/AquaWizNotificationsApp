@@ -53,6 +53,7 @@ class HomeChartView(context: Context) : View(context) {
         val valid = events.filter { it.enabled && it.newKh.isFinite() }.sortedBy { it.recordedAt }
         if (calibrations != valid) { calibrations = valid; invalidate() }
     }
+    private var rightInset: Float? = null
     private var visible = ChartSeries.values().filter { it.defaultVisible }.toSet()
     private var styles = emptyMap<ChartSeries, ChartLineStyle>()
     private var limits: Pair<Double?, Double?> = null to null
@@ -83,6 +84,7 @@ class HomeChartView(context: Context) : View(context) {
     val extraHeightDp get() = visible.count { it.ppm } * 70
     fun setSeriesVisibility(series: Set<ChartSeries>, lineStyles: Map<ChartSeries, ChartLineStyle>) {
         if (series != visible) requestLayout()
+        rightInset = null
         visible = series
         styles = lineStyles
         invalidate()
@@ -94,6 +96,7 @@ class HomeChartView(context: Context) : View(context) {
         if (items == sorted && limits == (lowLimit to highLimit) && targetKh == target) return
         val readingsChanged = items != sorted
         val selectedTime = selected?.let { items.getOrNull(it)?.measuredAt }
+        rightInset = null
         items = sorted
         limits = lowLimit to highLimit
         targetKh = target
@@ -102,9 +105,12 @@ class HomeChartView(context: Context) : View(context) {
         invalidate()
     }
     private fun timeWindow(): Pair<Long, Long> {
-        val times = items.map { it.measuredAt.toEpochMilli() } + calibrations.map { it.recordedAt.toEpochMilli() }
-        val start = times.minOrNull() ?: 0L
-        val end = times.maxOrNull() ?: start
+        // Both collections are already chronological. Avoid allocating a timestamp per point per frame.
+        val start = minOf(items.firstOrNull()?.measuredAt?.toEpochMilli() ?: Long.MAX_VALUE,
+            calibrations.firstOrNull()?.recordedAt?.toEpochMilli() ?: Long.MAX_VALUE)
+        if (start == Long.MAX_VALUE) return 0L to 60000L
+        val end = maxOf(items.lastOrNull()?.measuredAt?.toEpochMilli() ?: start,
+            calibrations.lastOrNull()?.recordedAt?.toEpochMilli() ?: start)
         val span = max(60_000L, end - start)
         return (start + span * (center - 0.5 / zoom)).toLong() to (start + span * (center + 0.5 / zoom)).toLong()
     }
@@ -255,10 +261,13 @@ class HomeChartView(context: Context) : View(context) {
         if (fw + lw + dp(10f) < right - left) canvas.drawText(last, right - lw, plotEnd + dp(24f), axisPaint)
     }
     private fun plotRight(): Float {
+        rightInset?.let { return width - it }
         val bounds = ChartBounds.secondary(items, visible)
         val labelWidth = listOf("Dose · mL", "%.3f".format(java.util.Locale.US, bounds.first),
             "%.3f".format(java.util.Locale.US, bounds.second)).maxOf { axisPaint.measureText(it) }
-        return width - maxOf(dp(64f), labelWidth + dp(12f))
+        val inset = maxOf(dp(64f), labelWidth + dp(12f))
+        rightInset = inset
+        return width - inset
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (items.isEmpty() && calibrations.isEmpty()) return false
@@ -280,7 +289,9 @@ class HomeChartView(context: Context) : View(context) {
                         onCalibrationSelected?.invoke(calibration)
                         contentDescription = AppDates.format(calibration.recordedAt) + ", " + calibration.description() + ", local calibration request"
                     } else {
-                        selected = items.indices.minByOrNull { abs(items[it].measuredAt.toEpochMilli() - target) }
+                        val next = DashboardChanges.nearest(items, target)
+                        if (event.actionMasked == MotionEvent.ACTION_MOVE && next == selected) return true
+                        selected = next
                         selected?.let { onSelected?.invoke(items[it]); contentDescription = AppDates.format(items[it].measuredAt) + ", KH " + items[it].kh }
                     }
                     invalidate()

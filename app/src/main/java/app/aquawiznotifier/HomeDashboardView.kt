@@ -166,13 +166,14 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         dosingSparkline.setMeasurements(todayReadings)
         loadApexPh()
         val since = now.minusSeconds(selectedRange.seconds)
+        val deleted = store.deletedHistoryRecords()
         val displayed = HistoryMerge.merge((all + (if (pointsDevice == serial) points else emptyList()))
-            .map { serial to it }).map { it.second }.filter { !it.measuredAt.isBefore(since) && !store.isMeasurementDeleted(serial, it) }.sortedBy { it.measuredAt }
+            .map { serial to it }).map { it.second }.filter { !it.measuredAt.isBefore(since) && store.measurementHistoryKey(serial,it) !in deleted }.sortedBy { it.measuredAt }
             .map { m -> if (m.apexPh==null && phProject!=null) m.copy(apexPh=phHistory.at(m.measuredAt)) else m }
         chart.setOverview(selectedRange != Range.DAY)
-        chart.setCalibrations(store.calibrationEvents(serial).filter { !it.recordedAt.isBefore(since) && store.calibrationHistoryKey(it) !in store.deletedHistoryRecords() })
+        chart.setCalibrations(store.calibrationEvents(serial).filter { !it.recordedAt.isBefore(since) && store.calibrationHistoryKey(it) !in deleted })
         chart.setMeasurements(displayed, summary?.khLow, summary?.khHigh, summary?.khTarget)
-        val signature = displayed.lastOrNull()?.toString() + selectedRange.name + serial + store.deletedHistoryRecords().sorted().toString()
+        val signature = displayed.lastOrNull()?.toString() + selectedRange.name + serial + deleted.sorted().toString()
         // Reset inspection after local edits, including deletion of the selected point.
         if (signature != displaySignature) {
             displayed.lastOrNull()?.let(::showSelected) ?: run {

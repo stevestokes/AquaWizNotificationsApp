@@ -34,13 +34,33 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     private val metrics = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
     private val heading = label("Neptune Apex",17f,true)
     private val fold = label("",14f,true)
+    private val cells = mutableListOf<TextView>()
+    private fun addMetrics(vararg names: String) {
+        val line=LinearLayout(host)
+        for (name in names) {
+            val cell=LinearLayout(host).apply {
+                orientation=LinearLayout.VERTICAL
+                setPadding(0,AwUi.dp(host,10),0,0)
+                addView(label(name,12f))
+                val number = label("—",19f,true)
+                cells.add(number)
+                addView(number)
+            }
+            line.addView(cell,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        metrics.addView(line)
+    }
+    private fun TextView.showValue(value: String) {
+        if (text.toString()!=value) text=value
+    }
     private var collapsed = prefs.getBoolean("compact_card",false)
+    private var hasData = false
     private var ph: String? = null
 
     private fun updateCard() {
-        metrics.visibility = if (collapsed) View.GONE else View.VISIBLE
-        heading.text = if (collapsed && ph!=null) "Neptune Apex · pH $ph" else "Neptune Apex"
-        fold.text = if (collapsed) "Expand  ⌄" else "Collapse  ⌃"
+        metrics.visibility = if (collapsed || !hasData) View.GONE else View.VISIBLE
+        heading.showValue(if (collapsed && ph!=null) "Neptune Apex · pH $ph" else "Neptune Apex")
+        fold.showValue(if (collapsed) "Expand  ⌄" else "Collapse  ⌃")
         fold.setTextColor(AwUi.BLUE)
     }
     val card = LinearLayout(host).apply {
@@ -65,6 +85,9 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
                 updateCard()
             }
         })
+        addMetrics("Alk · dKH","Ca · ppm","Mg · ppm")
+        addMetrics("Display pH","Reactor pH","DT · °F")
+        addMetrics("Salt probe","ORP · mV","Temp · °F")
         addView(metrics)
         updateCard()
     }
@@ -144,7 +167,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
         notificationOptions?.visibility = if (apex.isChecked) View.VISIBLE else View.GONE
         generation++
         handler.removeCallbacks(tick)
-        metrics.removeAllViews()
+        hasData=false
         password.text.clear()
         val saved = store.reefSession()!=null
         editor.visibility=if(cloud.isChecked && !saved) View.VISIBLE else View.GONE
@@ -161,9 +184,9 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
         ph=null; updateCard()
         schedule()
     }
-    fun resume() { foreground=true; schedule() }
+    fun resume() { if (!foreground) { foreground=true; schedule() } }
     fun pause() { foreground=false; handler.removeCallbacks(tick) }
-    fun section(isHome: Boolean) { home=isHome; schedule() }
+    fun section(isHome: Boolean) { if (home!=isHome) { home=isHome; schedule() } }
     private val tick=Runnable { poll() }
     private fun active() = foreground && home && card.visibility==View.VISIBLE
     private fun schedule(delay: Long=0L) {
@@ -192,25 +215,14 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     private fun poll() {
         if(!active()) return
         request({ ReefReader.read(store) }, { s ->
-            metrics.removeAllViews()
-            age.text="Snapshot · "+s.age(Instant.now())
-            ph=s.displayPh()?.let { "%.2f".format(it) }; updateCard()
-            fun row(vararg cells: Pair<String,String>) {
-                val line=LinearLayout(host)
-                for((name,value) in cells) {
-                    val cell=LinearLayout(host).apply {
-                        orientation=LinearLayout.VERTICAL
-                        setPadding(0,AwUi.dp(host,10),0,0)
-                        addView(label(name,12f))
-                        addView(label(value,19f,true))
-                    }
-                    line.addView(cell,LinearLayout.LayoutParams(0,-2,1f))
-                }
-                metrics.addView(line)
-            }
-            row("Alk · dKH" to s.value("9_0",2),"Ca · ppm" to s.value("9_1"),"Mg · ppm" to s.value("9_2"))
-            row("Display pH" to s.value("base_pH",2),"Reactor pH" to s.value("base_pH2",2),"DT · °F" to s.value("6_0",1))
-            row("Salt probe" to s.value("base_Cond",1),"ORP · mV" to s.value("6_2"),"Temp · °F" to s.value("base_Temp",1))
-        }, { metrics.removeAllViews(); ph=null; updateCard(); age.text=it })
+            hasData=true
+            age.showValue("Snapshot · "+s.age(Instant.now()))
+            ph=s.displayPh()?.let { "%.2f".format(it) }
+            updateCard()
+            val readings = listOf(s.value("9_0",2),s.value("9_1"),s.value("9_2"),
+                s.value("base_pH",2),s.value("base_pH2",2),s.value("6_0",1),
+                s.value("base_Cond",1),s.value("6_2"),s.value("base_Temp",1))
+            cells.forEachIndexed { index, cell -> cell.showValue(readings[index]) }
+        }, { hasData=false; ph=null; updateCard(); age.showValue(it) })
     }
 }

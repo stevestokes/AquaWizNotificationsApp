@@ -62,14 +62,28 @@ class MainActivity : Activity() {
     private val statusFmt get() = AppDates.formatter
 
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val refreshRunnable = object : Runnable {
+    private var observing = false
+    private val refreshVisible = Runnable {
+        if (observing) when (currentSection) {
+            "home" -> homeSection.refreshFromLocal()
+            "history" -> updateHistory()
+            "status" -> updateStatus()
+            "config" -> updateConnectionState()
+        }
+    }
+    private val changes = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (observing && DashboardChanges.needsRefresh(currentSection,key)) {
+            // A poll may write the summary, measurement, graph and Trident snapshot together.
+            uiHandler.removeCallbacks(refreshVisible)
+            uiHandler.postDelayed(refreshVisible, 220L)
+        }
+    }
+    private val clockTick = object : Runnable {
         override fun run() {
-            if (checkAppearance()) return
-        if (::reef.isInitialized) reef.resume()
-            if (::status.isInitialized) updateStatus()
-            if (::historyList.isInitialized && currentSection == "history") updateHistory()
-            if (::homeSection.isInitialized && currentSection == "home") homeSection.refreshFromLocal()
-            uiHandler.postDelayed(this, 3000L)
+            if (!observing || checkAppearance()) return
+            // Keep the rolling chart window and daily totals current when no reading arrives.
+            if (currentSection == "home") homeSection.refreshFromLocal()
+            uiHandler.postDelayed(this, 300_000L)
         }
     }
 
@@ -97,11 +111,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (checkAppearance()) return
-        if (::status.isInitialized) updateStatus()
-        if (::historyList.isInitialized) updateHistory()
-        if (::homeSection.isInitialized) homeSection.refreshFromLocal()
-        uiHandler.removeCallbacks(refreshRunnable)
-        uiHandler.postDelayed(refreshRunnable, 3000L)
+        observing = true
+        store.observeChanges(changes,true)
+        if (::reef.isInitialized) reef.resume()
+        refreshVisible.run()
+        uiHandler.postDelayed(clockTick,300_000L)
     }
 
     private var appearanceRecreating = false
@@ -114,7 +128,10 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        uiHandler.removeCallbacks(refreshRunnable)
+        observing = false
+        store.observeChanges(changes,false)
+        uiHandler.removeCallbacks(clockTick)
+        uiHandler.removeCallbacks(refreshVisible)
         if (::reef.isInitialized) reef.pause()
         super.onPause()
     }
