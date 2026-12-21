@@ -6,6 +6,7 @@ enum class ChartSeries(val label: String, private val lightColor: Int, val defau
     PH_OPEN_AIR("pH(O)", 0xFF287DF0.toInt(), true),
     DELTA("ΔpH", 0xFFF07818.toInt(), false),
     DOSE("Dose (mL)", 0xFFE5BD00.toInt(), false),
+    APEX_PH("Apex pH", 0xFF914506.toInt(), false),
     TRIDENT_ALK("T Alk", 0xFF007E85.toInt(), false),
     TRIDENT_CA("T Ca", 0xFFB23469.toInt(), false),
     TRIDENT_MG("T Mg", 0xFF526778.toInt(), false);
@@ -14,6 +15,7 @@ enum class ChartSeries(val label: String, private val lightColor: Int, val defau
     val trident get() = ppm || this == TRIDENT_ALK
 
     val color: Int get() = if (!AppAppearance.dark) lightColor else when (this) {
+        APEX_PH -> 0xFFFFCE94.toInt()
         TRIDENT_ALK -> 0xFF4FE6DB.toInt()
         TRIDENT_CA -> 0xFFFF91B9.toInt()
         TRIDENT_MG -> 0xFFC1DDF5.toInt()
@@ -25,6 +27,7 @@ enum class ChartSeries(val label: String, private val lightColor: Int, val defau
     }
 
     fun value(m: Measurement): Double? = when (this) {
+        APEX_PH -> m.apexPh
         TRIDENT_ALK -> m.trident?.alk
         TRIDENT_CA -> m.trident?.ca
         TRIDENT_MG -> m.trident?.mg

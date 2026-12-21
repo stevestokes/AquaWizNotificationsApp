@@ -32,15 +32,41 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     private val state = label("",13f)
     private val age = label("",12f)
     private val metrics = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+    private val heading = label("Neptune Apex",17f,true)
+    private val fold = label("",14f,true)
+    private var collapsed = prefs.getBoolean("compact_card",false)
+    private var ph: String? = null
+
+    private fun updateCard() {
+        metrics.visibility = if (collapsed) View.GONE else View.VISIBLE
+        heading.text = if (collapsed && ph!=null) "Neptune Apex · pH $ph" else "Neptune Apex"
+        fold.text = if (collapsed) "Expand  ⌄" else "Collapse  ⌃"
+        fold.setTextColor(AwUi.BLUE)
+    }
     val card = LinearLayout(host).apply {
         orientation = LinearLayout.VERTICAL
         background = AwUi.surface(host)
         val p = AwUi.dp(host,16)
-        setPadding(p,p,p,p)
+        setPadding(p,p/2,p,p/2)
         visibility = View.GONE
-        addView(label("Neptune Apex",18f,true))
-        addView(age)
+        addView(LinearLayout(host).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = AwUi.dp(host,48)
+            val titles = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(heading)
+                addView(age)
+            }
+            addView(titles,LinearLayout.LayoutParams(0,-2,1f))
+            addView(fold)
+            setOnClickListener {
+                collapsed = !collapsed
+                prefs.edit().putBoolean("compact_card",collapsed).apply()
+                updateCard()
+            }
+        })
         addView(metrics)
+        updateCard()
     }
     private fun field(title: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(host).apply {
         hint = title
@@ -132,6 +158,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
             else -> "Reader saved · Refreshes every minute on Home"
         }
         age.text="Waiting for readings…"
+        ph=null; updateCard()
         schedule()
     }
     fun resume() { foreground=true; schedule() }
@@ -167,6 +194,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
         request({ ReefReader.read(store) }, { s ->
             metrics.removeAllViews()
             age.text="Snapshot · "+s.age(Instant.now())
+            ph=s.displayPh()?.let { "%.2f".format(it) }; updateCard()
             fun row(vararg cells: Pair<String,String>) {
                 val line=LinearLayout(host)
                 for((name,value) in cells) {
@@ -183,6 +211,6 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
             row("Alk · dKH" to s.value("9_0",2),"Ca · ppm" to s.value("9_1"),"Mg · ppm" to s.value("9_2"))
             row("Display pH" to s.value("base_pH",2),"Reactor pH" to s.value("base_pH2",2),"DT · °F" to s.value("6_0",1))
             row("Salt probe" to s.value("base_Cond",1),"ORP · mV" to s.value("6_2"),"Temp · °F" to s.value("base_Temp",1))
-        }, { metrics.removeAllViews(); age.text=it })
+        }, { metrics.removeAllViews(); ph=null; updateCard(); age.text=it })
     }
 }

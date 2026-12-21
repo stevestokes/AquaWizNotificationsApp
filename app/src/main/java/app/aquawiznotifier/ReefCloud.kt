@@ -50,6 +50,7 @@ internal object ReefHttps : ReefTransport {
 }
 
 internal data class ReefSnapshot(val at: Instant, val inputs: JSONObject) {
+    fun displayPh(): Double? = inputs.optDouble("base_pH",Double.NaN).takeIf { it > 0 && it <= 14 }
     fun age(now: Instant): String {
         val seconds = Duration.between(at, now).seconds
         return when {
@@ -80,10 +81,35 @@ internal class ReefCloud(private val project: ReefProject, private val transport
         if (rows.optJSONObject(0)?.optString("role_name") != "reader")
             throw ReefError("Use a dedicated reader account. Keep the collector login on the NAS.")
     }
+    // Use the original observation timestamp inside each completed 5-minute bucket.
+    fun displayPhHistory(access: String, now: Instant): ApexPhHistory {
+        val points = ApexPhHistory()
+        fun add(path: String, aggregated: Boolean) {
+            val rows = JSONArray(transport.call(project,path,access,null))
+            for(i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                val data = if (aggregated) row.optJSONObject("readings") ?: continue else row
+                val at = runCatching { Instant.parse(data.getString(if (aggregated) "at" else "observed_at")) }.getOrNull() ?: continue
+                points.add(at,data.optDouble("ph",Double.NaN))
+            }
+        }
+        add("/rest/v1/aw_chemistry?select=readings&observed_at=gte.${now.minusSeconds(259200)}&order=observed_at.desc&limit=900",true)
+        add("/rest/v1/aw_samples?select=observed_at,ph&observed_at=gte.${now.minusSeconds(10800)}&order=observed_at.desc&limit=185",false)
+        return points
+    }
     fun latest(access: String): ReefSnapshot {
         val rows = JSONArray(transport.call(project,
             "/rest/v1/aw_current?source=eq.apex&select=observed_at,payload&limit=1",access,null))
         val row = rows.optJSONObject(0) ?: throw ReefError("No Apex data available. Check the collector and reader access.")
         return ReefSnapshot(Instant.parse(row.getString("observed_at")),row.getJSONObject("payload").getJSONObject("inputs"))
     }
+}
+
+internal class ApexPhHistory {
+    private val values = java.util.TreeMap<Instant,Double>()
+    fun add(at: Instant, ph: Double) {
+        if(ph > 0 && ph <= 14) values[at] = ph
+    }
+    fun at(time: Instant): Double? = values.floorEntry(time)
+        ?.takeIf { Duration.between(it.key,time).seconds <= 300 }?.value
 }

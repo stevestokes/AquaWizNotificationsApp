@@ -20,6 +20,7 @@ data class Measurement(
     val doseAmountPerDkh: Double? = null,
     val doseSchemaVersion: Int = 2,
     val trident: Trident? = null,
+    val apexPh: Double? = null,
 ) {
     val fingerprint: String get() = rawId ?: "${measuredAt.toEpochMilli()}:${"%.4f".format(kh)}"
 }

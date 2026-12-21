@@ -33,6 +33,7 @@ object HistoryMerge {
         val dose = listOf(first, second).maxBy { (if (it.doseSchemaVersion >= 2) 10 else 0) + (if (it.doseAmountPerDkh != null) 2 else 0) + (if (it.doseMl?.isFinite() == true) 1 else 0) }
         return preferred.copy(
             trident = first.trident ?: second.trident,
+            apexPh = first.apexPh ?: second.apexPh,
             ph = ph, phOpenAir = openAir,
             deltaPh = value(preferred.deltaPh, fallback.deltaPh) ?: if (ph != null && openAir != null) ph - openAir else null,
             doseMl = dose.doseMl,

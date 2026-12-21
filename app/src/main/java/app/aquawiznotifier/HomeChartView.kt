@@ -223,7 +223,7 @@ class HomeChartView(context: Context) : View(context) {
                 if (value == null || !value.isFinite()) finishGroup()
                 else {
                     group += ChartCurve.Point(x(m).toDouble(), seriesY(series, value).toDouble())
-                    if (!overview || series.trident) canvas.drawCircle(x(m), seriesY(series, value), dp(1.5f), paint)
+                    if (!overview || series.trident || series == ChartSeries.APEX_PH) canvas.drawCircle(x(m), seriesY(series, value), dp(1.5f), paint)
                 }
             }
             finishGroup()

@@ -115,7 +115,7 @@ object Notifier {
     }
 
     private fun sendTest(context: Context) {
-        val t = ReefReader.capture(context,SecureStore(context))
+        val t = ReefReader.capture(context,SecureStore(context))?.let { Trident.from(it,java.time.Instant.now()) }
         val store = SecureStore(context)
         val stored = store.lastStoredMeasurement()
         if (stored != null) {

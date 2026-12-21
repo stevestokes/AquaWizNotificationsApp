@@ -51,7 +51,10 @@ class MeasurementWorker(context: Context, params: WorkerParameters) : Worker(con
             if (isNew) {
                 if (!isFirstBaseline) {
                     val snapshot = ReefReader.capture(applicationContext,store)
-                    val enriched = if (snapshot == null) complete else complete.copy(trident=snapshot)
+                    val enriched = if (snapshot == null) complete else complete.copy(
+                        trident=Trident.from(snapshot,Instant.now()),
+                        apexPh=snapshot.displayPh()
+                    )
                     if (snapshot != null) store.saveMeasurement(serial,enriched)
                     Notifier.measurement(applicationContext, serial, enriched)
                     store.appendActivity("New measurement: [" + serial + "] " + "%.2f".format(measurement.kh) + " dKH" + (measurement.ph?.let { ", " + "%.2f".format(it) + " pH" } ?: ""))

@@ -44,7 +44,9 @@ internal object ReefReader {
     }
 
     // Serialize token rotation across the dashboard and WorkManager.
-    fun read(store: SecureStore): ReefSnapshot {
+    fun read(store: SecureStore): ReefSnapshot = withReader(store) { api, access -> api.latest(access) }
+
+    fun <T> withReader(store: SecureStore, action: (ReefCloud,String)->T): T {
         val (api, session) = synchronized(refreshLock) {
             val raw = store.reefSession() ?: throw ReefError("Connect a reader in Config.")
             val old = JSONObject(raw)
@@ -56,15 +58,15 @@ internal object ReefReader {
             } else raw
             client to token
         }
-        val snapshot = api.latest(JSONObject(session).getString("access"))
+        val snapshot = action(api,JSONObject(session).getString("access"))
         check(store.reefSession()==session)
         return snapshot
     }
 
     // Never hold an AquaWiz alert for a slow or offline Supabase project.
-    fun capture(context: Context, store: SecureStore): Trident? {
+    fun capture(context: Context, store: SecureStore): ReefSnapshot? {
         if (!enabled(context)) return null
-        val task = FutureTask { Trident.from(read(store), Instant.now()) }
+        val task = FutureTask { read(store).takeIf { Duration.between(it.at,Instant.now()).seconds in -90L..179L } }
         return try {
             Thread(task,"trident-snapshot").start()
             task.get(4,TimeUnit.SECONDS)?.takeIf { enabled(context) }

@@ -340,7 +340,7 @@ class SecureStore(context: Context) {
         .put("phOpenAir", m.phOpenAir)
         .put("deltaPh", m.deltaPh)
         .put("doseMl", m.doseMl)
-        .put("trident",m.trident?.json())
+        .put("trident",m.trident?.json()).put("apexPh",m.apexPh)
         .put("doseRawField26", m.doseRawField26).put("doseAmountPerDkh", m.doseAmountPerDkh).put("doseSchemaVersion", m.doseSchemaVersion)
 
     private fun parseMeasurementJson(j: JSONObject?): Pair<String, Measurement>? {
@@ -358,6 +358,7 @@ class SecureStore(context: Context) {
             phOpenAir = optDoubleOrNull("phOpenAir"),
             deltaPh = optDoubleOrNull("deltaPh"),
             doseMl = optDoubleOrNull("doseMl"),
+            apexPh = optDoubleOrNull("apexPh"),
             trident = j.optJSONObject("trident")?.let { Trident.parse(it) },
             doseRawField26 = optDoubleOrNull("doseRawField26"), doseAmountPerDkh = optDoubleOrNull("doseAmountPerDkh"),
             doseSchemaVersion = j.optInt("doseSchemaVersion", if (j.optString("rawId").startsWith("graph:")) 1 else 2),

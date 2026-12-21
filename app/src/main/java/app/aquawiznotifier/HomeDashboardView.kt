@@ -14,8 +14,10 @@ import java.time.ZoneId
 import kotlin.concurrent.thread
 
 class HomeDashboardView(context: Context, private val store: SecureStore) : ScrollView(context) {
+    private var reefCard: View? = null
     internal fun addReefCard(view: View) {
-        root.addView(view,1,full().apply { bottomMargin = dp(8) })
+        reefCard=view
+        root.addView(view,full().apply { topMargin = dp(8) })
     }
 
     enum class Range(val label: String, val seconds: Long) {
@@ -58,6 +60,38 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     private val chart = HomeChartView(context)
     private val tridentRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
     private fun apexEnabled() = context.getSharedPreferences("reef_options",0).getBoolean("apex",false)
+    private var phHistory = ApexPhHistory()
+    private var phProject: String? = null
+    private var fetchingPh = false
+    private var nextPhFetch = 0L
+    private fun readerProject(): String? {
+        if (!apexEnabled() || !context.getSharedPreferences("reef_options",0).getBoolean("supabase",false)) return null
+        return store.reefSession()?.let { org.json.JSONObject(it).optString("ref") }
+    }
+    private fun loadApexPh() {
+        val project = if (store.chartVisible(ChartSeries.APEX_PH)) readerProject() else null
+        if (project != phProject) {
+            phProject=project
+            phHistory=ApexPhHistory()
+            nextPhFetch=0L
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (project==null || fetchingPh || now<nextPhFetch || !isShown) return
+        fetchingPh=true
+        nextPhFetch=now+300000L
+        thread(name="apex-chart") {
+            val result=runCatching {
+                ReefReader.withReader(store) { api, token -> api.displayPhHistory(token, Instant.now()) }
+            }
+            post {
+                fetchingPh=false
+                if (isAttachedToWindow && phProject==project && readerProject()==project) {
+                    result.onSuccess { phHistory=it; refreshFromLocal() }
+                        .onFailure { nextPhFetch=android.os.SystemClock.elapsedRealtime()+60000L }
+                }
+            }
+        }
+    }
     private val toggles = linkedMapOf<ChartSeries, CheckBox>()
     private val buttons = linkedMapOf<Range, Button>()
     private var selectedRange = runCatching { Range.valueOf(store.chartRange()) }.getOrDefault(Range.DAY)
@@ -77,7 +111,9 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) return
-        val nonChartHeight = root.measuredHeight - chart.measuredHeight
+        // Keep the full original viewport for AquaWiz, regardless of the Apex card height.
+        val belowGraph = reefCard?.takeIf { it.visibility != GONE }?.let { it.measuredHeight + dp(8) } ?: 0
+        val nonChartHeight = root.measuredHeight - chart.measuredHeight - belowGraph
         val available = (measuredHeight - paddingTop - paddingBottom - nonChartHeight).coerceAtLeast(dp(175 + chart.extraHeightDp))
         if (chart.layoutParams.height != available) {
             chart.layoutParams = chart.layoutParams.apply { height = available }
@@ -128,9 +164,11 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         val todayReadings = all.filter { !it.measuredAt.isAfter(now) && it.measuredAt.atZone(zone).toLocalDate() == today }.sortedBy { it.measuredAt }
         dailyDose.text = overview.doseText
         dosingSparkline.setMeasurements(todayReadings)
+        loadApexPh()
         val since = now.minusSeconds(selectedRange.seconds)
         val displayed = HistoryMerge.merge((all + (if (pointsDevice == serial) points else emptyList()))
             .map { serial to it }).map { it.second }.filter { !it.measuredAt.isBefore(since) && !store.isMeasurementDeleted(serial, it) }.sortedBy { it.measuredAt }
+            .map { m -> if (m.apexPh==null && phProject!=null) m.copy(apexPh=phHistory.at(m.measuredAt)) else m }
         chart.setOverview(selectedRange != Range.DAY)
         chart.setCalibrations(store.calibrationEvents(serial).filter { !it.recordedAt.isBefore(since) && store.calibrationHistoryKey(it) !in store.deletedHistoryRecords() })
         chart.setMeasurements(displayed, summary?.khLow, summary?.khHigh, summary?.khTarget)
@@ -208,7 +246,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
                 text = series.label; textSize = 11f; setPadding(0, 0, 0, 0); minHeight = 0; minimumHeight = 0
                 setSingleLine(true); setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP); typeface = regular; setTextColor(series.color); buttonTintList = android.content.res.ColorStateList.valueOf(series.color)
                 isChecked = store.chartVisible(series)
-                setOnCheckedChangeListener { _, checked -> store.setChartVisible(series, checked); applyChartPreferences() }
+                setOnCheckedChangeListener { _, checked -> store.setChartVisible(series, checked); applyChartPreferences(); if (series == ChartSeries.APEX_PH) refreshFromLocal() }
                 setOnLongClickListener {
                     AlertDialog.Builder(context).setTitle(series.label + " line style")
                         .setSingleChoiceItems(arrayOf("Solid", "Dashed", "Dotted"), store.chartLineStyle(series).ordinal) { dialog, which ->
@@ -256,9 +294,10 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     }
     private fun applyChartPreferences() {
         val enabled = apexEnabled()
+        toggles[ChartSeries.APEX_PH]?.visibility = if (enabled) VISIBLE else GONE
         tridentRow.visibility = if (enabled) VISIBLE else GONE
         tridentRow.contentDescription = "Trident alkalinity, calcium and magnesium at AquaWiz notification time"
-        chart.setSeriesVisibility(ChartSeries.values().filter { (!it.trident || enabled) && store.chartVisible(it) }.toSet(),
+        chart.setSeriesVisibility(ChartSeries.values().filter { (enabled || (!it.trident && it != ChartSeries.APEX_PH)) && store.chartVisible(it) }.toSet(),
             ChartSeries.values().associateWith { store.chartLineStyle(it) })
     }
     private fun refreshFromApi(force: Boolean = false, onComplete: ((String) -> Unit)? = null) {
