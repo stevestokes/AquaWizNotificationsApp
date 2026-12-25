@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var historyRefresh: PullRefreshView
     private var manualRefreshInFlight = false
     private lateinit var statusSection: View
+    private lateinit var insights: ReefInsights
     private lateinit var historySection: View
     private lateinit var configSection: View
     private lateinit var bottomNavigation: BottomNavigationView
@@ -67,6 +68,7 @@ class MainActivity : Activity() {
         if (observing) when (currentSection) {
             "home" -> homeSection.refreshFromLocal()
             "history" -> updateHistory()
+            "reef" -> insights.refresh()
             "status" -> updateStatus()
             "config" -> updateConnectionState()
         }
@@ -237,7 +239,7 @@ class MainActivity : Activity() {
         }
 
         val content = SwipeNavigationLayout(this) { forward ->
-            val sections = listOf("home", "history", "status", "config").filter { it != "status" || store.showStatusTab() }
+            val sections = listOf("home", "history", "reef", "status", "config").filter { it != "status" || store.showStatusTab() }
             val next = sections.indexOf(currentSection) + if (forward) 1 else -1
             sections.getOrNull(next)?.let(::showSection)
         }
@@ -249,6 +251,8 @@ class MainActivity : Activity() {
         }
         statusSection = buildStatusSection()
         historySection = buildHistorySection()
+        insights = ReefInsights(this, store)
+        content.addView(insights, FrameLayout.LayoutParams(-1,-1))
         configSection = buildConfigSection()
 
         content.addView(homeRefresh, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -263,13 +267,14 @@ class MainActivity : Activity() {
 
     private fun showSection(section: String) {
         val previous = currentSection
-        val views = linkedMapOf("home" to homeRefresh, "history" to historySection, "status" to statusSection, "config" to configSection)
+        val views = linkedMapOf("home" to homeRefresh, "reef" to insights, "history" to historySection, "status" to statusSection, "config" to configSection)
         val incoming = views[section] ?: return
         val outgoing = views[previous]
         val contentWidth = (incoming.parent as? View)?.width ?: 0
         val animate = hasSelectedSection && previous != section && contentWidth > 0 && android.animation.ValueAnimator.areAnimatorsEnabled()
         currentSection = section
         reef.section(section == "home")
+        if(section=="reef") insights.refresh()
         hasSelectedSection = true
         views.values.forEach { view ->
             view.animate().cancel(); view.animate().withEndAction(null)
@@ -540,7 +545,7 @@ class MainActivity : Activity() {
     private fun selectInitialSection(restoredSection: String? = null) {
         val configured = store.session()?.accessToken?.isNotBlank() == true && !store.selectedDevice().isNullOrBlank()
         val restored = restoredSection?.takeIf {
-            it in listOf("home", "history", "config") || (it == "status" && store.showStatusTab())
+            it in listOf("home", "history", "reef", "config") || (it == "status" && store.showStatusTab())
         }
         showSection(if (configured && !store.authPaused()) restored ?: "home" else "config")
     }

@@ -47,6 +47,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
         addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         addItem("home", "Home", R.drawable.ic_nav_home)
         addItem("history", "History", R.drawable.ic_nav_history)
+        addItem("reef", "Reef", android.R.drawable.ic_menu_compass)
         addItem("status", "Status", R.drawable.ic_nav_status)
         addItem("config", "Config", R.drawable.ic_nav_config)
         setStatusVisible(showStatus)

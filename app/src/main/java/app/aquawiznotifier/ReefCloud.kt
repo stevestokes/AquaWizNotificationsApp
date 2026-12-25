@@ -97,6 +97,7 @@ internal class ReefCloud(private val project: ReefProject, private val transport
         add("/rest/v1/aw_samples?select=observed_at,ph&observed_at=gte.${now.minusSeconds(10800)}&order=observed_at.desc&limit=185",false)
         return points
     }
+    fun report(access:String) = JSONObject(transport.call(project,"/rest/v1/rpc/aw_reef_report",access,JSONObject()))
     fun latest(access: String): ReefSnapshot {
         val rows = JSONArray(transport.call(project,
             "/rest/v1/aw_current?source=eq.apex&select=observed_at,payload&limit=1",access,null))
