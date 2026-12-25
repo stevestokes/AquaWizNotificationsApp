@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var store: SecureStore
 
     private lateinit var reef: ReefPanel
+    private lateinit var sentia: SentiaPanel
     private lateinit var homeSection: HomeDashboardView
     private lateinit var homeRefresh: PullRefreshView
     private lateinit var historyShimmer: ShimmerLayout
@@ -116,6 +117,7 @@ class MainActivity : Activity() {
         observing = true
         store.observeChanges(changes,true)
         if (::reef.isInitialized) reef.resume()
+        if (::sentia.isInitialized) sentia.resume()
         refreshVisible.run()
         uiHandler.postDelayed(clockTick,300_000L)
     }
@@ -135,6 +137,7 @@ class MainActivity : Activity() {
         uiHandler.removeCallbacks(clockTick)
         uiHandler.removeCallbacks(refreshVisible)
         if (::reef.isInitialized) reef.pause()
+        if (::sentia.isInitialized) sentia.pause()
         super.onPause()
     }
 
@@ -244,8 +247,10 @@ class MainActivity : Activity() {
             sections.getOrNull(next)?.let(::showSection)
         }
         reef = ReefPanel(this, store)
+        sentia = SentiaPanel(this, store)
         homeSection = HomeDashboardView(this, store)
         homeSection.addReefCard(reef.card)
+        homeSection.addReefCard(sentia.card)
         homeRefresh = PullRefreshView(this, { homeSection.canScrollVertically(-1) }, ::refreshMeasurements).apply {
             addView(homeSection, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -437,6 +442,7 @@ class MainActivity : Activity() {
 
         val integrations = sectionCard("Optional integrations")
         reef.configure(integrations)
+        sentia.configure(integrations)
         root.addView(integrations, full().apply { bottomMargin = dp(12) })
         val appearance = sectionCard("Appearance")
         appearance.addView(AwUi.label(this, "Choose a fixed theme or follow your phone's dark mode setting.", 12f), full())
