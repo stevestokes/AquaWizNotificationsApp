@@ -72,6 +72,11 @@ class SecureStore(context: Context) {
         else prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
+    internal fun sentiaSession(): String? = prefs.getString("sentia_session",null)?.let(::decrypt)
+    internal fun saveSentiaSession(value: String?) = synchronized(prefs) {
+        prefs.edit().putString("sentia_session",value?.let(::encrypt)).apply()
+    }
+
     internal fun reefSession(): String? = prefs.getString("reef_session",null)?.let(::decrypt)
 
     internal fun replaceReefSession(old: String, new: String): Boolean = synchronized(prefs) {
