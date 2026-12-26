@@ -325,58 +325,78 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     }
     private fun pumpCard(d: SentiaDoser): View = panel().apply {
         val color=accent(d)
+        val warnings=notices(d)
+        val today=history[d.id].orEmpty().firstOrNull { it.date==LocalDate.now() }?.ml
+        val padding=dp(10); setPadding(padding,padding,padding,padding)
+        setOnClickListener { showDetail(d.id) }
+        isFocusable=true
         addView(LinearLayout(host).apply {
+            orientation=LinearLayout.HORIZONTAL
             gravity=Gravity.CENTER_VERTICAL
             addView(LinearLayout(host).apply {
                 orientation=LinearLayout.VERTICAL
+                gravity=Gravity.CENTER
                 val symbol=d.elementSymbol
                 if(symbol!=null) {
-                    addView(AwUi.label(host,symbol,54f,true).apply { setTextColor(color) })
-                    space(3)
-                    addView(AwUi.label(host,d.supplement,15f,true))
+                    addView(AwUi.label(host,symbol,54f,true).apply {
+                        gravity=Gravity.CENTER
+                        setTextColor(color)
+                        maxLines=1
+                        setAutoSizeTextTypeUniformWithConfiguration(24,54,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                    },LinearLayout.LayoutParams(-1,dp(64)))
+                    addView(AwUi.label(host,d.supplement,13f,true).apply { gravity=Gravity.CENTER })
                 } else {
-                    addView(AwUi.label(host,d.supplement,19f,true))
+                    addView(AwUi.label(host,d.supplement,16f,true).apply { gravity=Gravity.CENTER })
                 }
-            },LinearLayout.LayoutParams(0,-2,1f))
+            },LinearLayout.LayoutParams(0,-2,0.30f).apply { rightMargin=dp(9) })
             addView(LinearLayout(host).apply {
                 orientation=LinearLayout.VERTICAL
-                gravity=Gravity.END
-                addView(AwUi.label(host,if(d.warning!=null) "Refill" else if(notices(d).isNotEmpty()) "Review" else "›",15f,true).apply {
-                    setTextColor(if(notices(d).isNotEmpty()) AwUi.WARNING else AwUi.MUTED)
+                val status=when {
+                    d.empty -> "Empty"
+                    d.low || d.warning!=null -> "Refill"
+                    warnings.isNotEmpty() -> "Review"
+                    !d.active -> "Inactive"
+                    else -> ""
+                }
+                addView(LinearLayout(host).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(muted("Reservoir · est.",11f),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(AwUi.label(host,listOf(status,"›").filter { it.isNotEmpty() }.joinToString("  "),13f,true).apply {
+                        setTextColor(if(warnings.isNotEmpty()) AwUi.WARNING else AwUi.MUTED)
+                    })
                 })
-                space(4)
-                addView(muted(if(d.active) "Schedule active" else "Schedule inactive"))
-            })
-        })
-        space(12)
-        val amount=fmt(d.remainingMl)+" mL"
-        val capacity=d.capacityMl?.let { " / ${fmt(it)} mL" }.orEmpty()
-        addView(LinearLayout(host).apply {
-            gravity=Gravity.CENTER_VERTICAL
-            addView(muted("Reservoir • estimated"),LinearLayout.LayoutParams(0,-2,1f))
-            addView(AwUi.label(host,d.reservoirFraction?.let { "${(it*100).roundToInt()}%" } ?: "—",14f,true))
-        })
-        space(5)
-        addView(ReservoirMeter(host,d.reservoirFraction,if(d.warning!=null) AwUi.WARNING else color),LinearLayout.LayoutParams(-1,dp(10)))
-        space(5)
-        addView(LinearLayout(host).apply {
-            gravity=Gravity.CENTER_VERTICAL
-            addView(muted(amount+capacity),LinearLayout.LayoutParams(0,-2,1f))
-            addView(AwUi.label(host,d.daysLeft?.let { "~${fmt(it)} days left" } ?: "Refill ETA —",12f,true).apply {
-                setTextColor(if(d.warning!=null) AwUi.WARNING else AwUi.INK)
-            })
-        })
-        space(12)
-        val today=history[d.id].orEmpty().firstOrNull { it.date==LocalDate.now() }?.ml
-        addView(metricRow(metric("Scheduled / dosing day",fmt(d.dailyMl)+" mL"),metric("Reported today",today?.let { fmt(it)+" mL" } ?: "No record")))
-        space(8)
-        d.schedules.firstOrNull { it.selected }?.let { schedule ->
-            val detail=listOfNotNull(schedule.dosesPerDay?.let { "$it doses" },schedule.unitMl?.let { fmt(it)+" mL each" },schedule.window()).joinToString(" · ")
-            if(detail.isNotEmpty()) addView(muted(detail))
-        }
-        notices(d).forEach { warning -> space(6); addView(AwUi.label(host,warning,12f,true).apply { setTextColor(AwUi.WARNING) }) }
-        space(8)
-        addView(AwUi.button(host,"View details and history").apply { setOnClickListener { showDetail(d.id) } })
+                addView(LinearLayout(host).apply {
+                    gravity=Gravity.CENTER_VERTICAL
+                    addView(AwUi.label(host,d.remainingMl?.let { fmt(it)+" mL" } ?: "—",17f,true),LinearLayout.LayoutParams(0,-2,1f))
+                    addView(muted(d.reservoirFraction?.let { "${(it*100).roundToInt()}%" } ?: "—",12f))
+                })
+                space(3)
+                addView(ReservoirMeter(host,d.reservoirFraction,if(d.warning!=null) AwUi.WARNING else color),LinearLayout.LayoutParams(-1,dp(6)))
+                space(3)
+                d.daysLeft?.let { days ->
+                    addView(AwUi.label(host,"~${fmt(days)} days left",11f).apply {
+                        setTextColor(if(d.warning!=null) AwUi.WARNING else AwUi.MUTED)
+                    })
+                }
+                space(7)
+                addView(LinearLayout(host).apply {
+                    orientation=LinearLayout.HORIZONTAL
+                    fun doseCell(label: String,value: String) = LinearLayout(host).apply {
+                        orientation=LinearLayout.VERTICAL
+                        addView(muted(label,11f))
+                        addView(AwUi.label(host,value,16f,true))
+                    }
+                    addView(doseCell("Daily",d.dailyMl?.let { fmt(it)+" mL" } ?: "—"),LinearLayout.LayoutParams(0,-2,1f).apply { rightMargin=dp(5) })
+                    addView(doseCell("Today",today?.let { fmt(it)+" mL" } ?: "—").apply {
+                        if(today==null) contentDescription="Today: no reported dosing record"
+                    },LinearLayout.LayoutParams(0,-2,1f))
+                })
+                d.schedules.firstOrNull { it.selected && it.dosesPerDay!=null && it.unitMl!=null && it.dosesPerDay>1 }?.let { schedule ->
+                    space(3)
+                    addView(muted("${schedule.dosesPerDay} × ${fmt(schedule.unitMl)} mL",11f))
+                }
+            },LinearLayout.LayoutParams(0,-2,0.70f))
+        },LinearLayout.LayoutParams(-1,-2))
     }
     private fun showDetail(id: String) {
         val d=dosers.firstOrNull { it.id==id } ?: return
