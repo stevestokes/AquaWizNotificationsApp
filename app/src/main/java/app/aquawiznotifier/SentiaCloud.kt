@@ -58,13 +58,30 @@ private fun JSONObject.findToken(names: Set<String>): String? {
     for (key in keys()) (opt(key) as? JSONObject)?.findToken(names)?.let { return it }
     return null
 }
+internal object ReefElementSymbols {
+    private val names = mapOf(
+        "boron" to "B", "calcium" to "Ca", "chromium" to "Cr", "cobalt" to "Co",
+        "copper" to "Cu", "fluoride" to "F", "fluorine" to "F", "iron" to "Fe",
+        "iodine" to "I", "iodide" to "I", "magnesium" to "Mg", "manganese" to "Mn",
+        "molybdenum" to "Mo", "nickel" to "Ni", "potassium" to "K", "rubidium" to "Rb",
+        "selenium" to "Se", "silicon" to "Si", "sodium" to "Na", "strontium" to "Sr",
+        "vanadium" to "V", "zinc" to "Zn", "barium" to "Ba", "lithium" to "Li",
+        "bromine" to "Br", "bromide" to "Br", "sulfur" to "S", "sulphur" to "S"
+    )
+    private val symbols = names.values.associateBy { it.lowercase(java.util.Locale.ROOT) }
+    fun resolve(name: String, reportedSymbol: String?): String? =
+        names[name.trim().lowercase(java.util.Locale.ROOT)] ?:
+        reportedSymbol?.trim()?.lowercase(java.util.Locale.ROOT)?.let { symbols[it] }
+}
 internal data class SentiaDoser(
     val id: String, val tank: String, val supplement: String, val active: Boolean,
     val remainingMl: Double?, val dailyMl: Double?, val low: Boolean, val empty: Boolean,
     val minimumMl: Double?, val lastStatus: Instant?, val dailySchedule: Boolean,
     val capacityMl: Double? = null, val position: Int? = null,
-    val schedules: List<SentiaSchedule> = emptyList()
+    val schedules: List<SentiaSchedule> = emptyList(),
+    val reportedSymbol: String? = null
 ) {
+    val elementSymbol: String? get() = ReefElementSymbols.resolve(supplement,reportedSymbol)
     val reservoirFraction: Double? get() = if (capacityMl != null && capacityMl > 0 && remainingMl != null) (remainingMl/capacityMl).coerceIn(0.0,1.0) else null
     val daysLeft: Double? get() = if (active && dailySchedule && dailyMl != null && dailyMl > 0 && remainingMl != null) remainingMl/dailyMl else null
     val warning: String? get() = when {
@@ -99,7 +116,8 @@ internal object SentiaData {
         return aquariums.objects().flatMap { a ->
             (a.optJSONArray("Devices") ?: JSONArray()).objects().mapNotNull { d ->
                 val dosing = d.optJSONObject("DeviceDosing") ?: return@mapNotNull null
-                val supplement = dosing.optJSONObject("Supplement")?.text("name") ?: return@mapNotNull null
+                val supplementInfo = dosing.optJSONObject("Supplement") ?: return@mapNotNull null
+                val supplement = supplementInfo.text("name") ?: return@mapNotNull null
                 val id = d.text("id")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) } ?: return@mapNotNull null
                 val rawSchedules = dosing.optJSONArray("Schedules")
                 val index = dosing.optInt("active_schedule_idx",0)-1
@@ -123,7 +141,7 @@ internal object SentiaData {
                     remaining,schedule?.num("daily_dose"),d.optBoolean("alert_reservoir_low"),
                     d.optBoolean("alert_reservoir_empty"),dosing.num("reservoir_min_ml"),
                     runCatching { Instant.parse(d.getString("last_status_update")) }.getOrNull(),everyDay,
-                    reservoir,dosing.optInt("position",-1).takeIf { it>=0 },schedules)
+                    reservoir,dosing.optInt("position",-1).takeIf { it>=0 },schedules,supplementInfo.text("symbol"))
             }
         }.distinctBy { it.id }.sortedWith(compareBy({it.tank},{it.supplement}))
     }
