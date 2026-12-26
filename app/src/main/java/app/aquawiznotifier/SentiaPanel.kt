@@ -13,6 +13,9 @@ import android.os.Looper
 import android.text.InputType
 import android.view.View
 import android.view.Gravity
+import android.view.MotionEvent
+import android.graphics.drawable.GradientDrawable
+import android.graphics.DashPathEffect
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -40,6 +43,10 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private var shown = false
     private var aquarium: String? = null
     private var alertsOnly = false
+    private var trendDays = prefs.getInt("trend_days",7).takeIf { it==7 || it==30 } ?: 7
+    private var trendRelative = prefs.getBoolean("trend_relative",false)
+    private val trendHidden = mutableSetOf<String>()
+    private var trendSelectedDate: LocalDate? = null
     private var lastRender: String? = null
     private var nextPollAt = 0L
     private val enabled = CheckBox(host).apply {
@@ -95,7 +102,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         connect.setOnClickListener { signIn() }
         forget.setOnClickListener {
             generation++; store.saveSentiaSession(null); pausedForAuth=false
-            dosers=emptyList(); history=emptyMap(); lastRead=0; lastHistory=0; nextPollAt=0; aquarium=null; alertsOnly=false; lastRender=null
+            dosers=emptyList(); history=emptyMap(); lastRead=0; lastHistory=0; nextPollAt=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; lastRender=null
             prefs.edit().remove("sentia_alerts").apply()
             handler.removeCallbacks(tick); state.text="Not connected"; render()
         }
@@ -124,7 +131,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                         if (g!=generation || host.isDestroyed) { if(!host.isDestroyed) schedule(); return@post }
                         result.onSuccess { (s,inventory) ->
                             store.saveSentiaSession(s.json()); pausedForAuth=false; dosers=inventory; history=emptyMap()
-                            lastRead=System.currentTimeMillis(); lastHistory=0; aquarium=null; alertsOnly=false; nextPollAt=0; lastRender=null
+                            lastRead=System.currentTimeMillis(); lastHistory=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; nextPollAt=0; lastRender=null
                             state.text="Connected; read-only"
                             prefs.edit().remove("sentia_alerts").apply()
                             enabled.isChecked=true; render()
@@ -260,7 +267,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         }
         refresh.isEnabled=allowed && !busy && !pausedForAuth && System.currentTimeMillis()>=nextPollAt
         val signature=listOf(allowed,connected,if(dosers.isEmpty() || !allowed || pausedForAuth) busy else false,pausedForAuth,
-            if(dosers.isEmpty() || !allowed || pausedForAuth) state.text.toString() else "",dosers.map { it.copy(lastStatus=null) },history,aquarium,alertsOnly,LocalDate.now(),
+            if(dosers.isEmpty() || !allowed || pausedForAuth) state.text.toString() else "",dosers.map { it.copy(lastStatus=null) },history,aquarium,alertsOnly,trendDays,trendRelative,LocalDate.now(),
             dosers.map { notices(it) }).toString()
         if(signature==lastRender) return
         lastRender=signature
@@ -321,7 +328,122 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             }
             pumps.forEach { d -> addPanel(body,pumpCard(d)) }
         }
+        addPanel(body,trendCard(selected))
         scroll.post { scroll.scrollTo(0,oldY) }
+    }
+    private fun trendColor(d: SentiaDoser): Int = when(d.elementSymbol) {
+        "Co" -> 0xFF2479D8.toInt()
+        "Cr" -> 0xFF8D62C9.toInt()
+        "Fe" -> 0xFFD65A83.toInt()
+        "Mn" -> 0xFF388D67.toInt()
+        "Ni" -> 0xFF008C9A.toInt()
+        "Se" -> 0xFFB56B24.toInt()
+        "V" -> 0xFF6B88B2.toInt()
+        "Zn" -> 0xFFB19B16.toInt()
+        else -> accent(d)
+    }
+    private fun trendCard(pumps: List<SentiaDoser>): View = panel().apply {
+        addView(AwUi.label(host,"Dosing trends",19f,true))
+        space(8)
+        addView(metricRow(AwUi.button(host,"7 days",trendDays==7).apply {
+            setOnClickListener { trendDays=7; prefs.edit().putInt("trend_days",7).apply(); render() }
+        },AwUi.button(host,"30 days",trendDays==30).apply {
+            setOnClickListener { trendDays=30; prefs.edit().putInt("trend_days",30).apply(); render() }
+        }))
+        space(6)
+        addView(metricRow(AwUi.button(host,"mL",!trendRelative).apply {
+            setOnClickListener { trendRelative=false; prefs.edit().putBoolean("trend_relative",false).apply(); render() }
+        },AwUi.button(host,"Relative",trendRelative).apply {
+            setOnClickListener { trendRelative=true; prefs.edit().putBoolean("trend_relative",true).apply(); render() }
+        }))
+        space(6)
+        addView(muted(if(trendRelative) "100% = each pump’s highest reported daily dose in this range." else "Reported daily volume in mL.",11f))
+        val today=LocalDate.now()
+        val dates=(trendDays-1 downTo 0).map { today.minusDays(it.toLong()) }
+        val ordered=pumps.sortedWith(compareBy({it.elementSymbol ?: it.displayName},{it.tank},{it.position ?: Int.MAX_VALUE}))
+        val duplicateSymbols=ordered.groupingBy { it.elementSymbol ?: it.displayName }.eachCount()
+        val lines=ordered.map { d ->
+            val name=d.elementSymbol ?: d.displayName
+            val label=if((duplicateSymbols[name] ?: 0)>1) name+" "+(d.concentrationLabel ?: d.tank) else name
+            val byDate=history[d.id].orEmpty().associate { it.date to it.ml }
+            SentiaTrendLine(d.id,label,trendColor(d),dates.map { byDate[it] })
+        }
+        if(lines.isEmpty() || lines.none { line -> line.values.any { it!=null } }) {
+            space(12)
+            addView(muted("No reported dosing history in this range.",14f))
+            return@apply
+        }
+        trendHidden.retainAll(dosers.map { it.id }.toSet())
+        if(lines.all { it.id in trendHidden }) trendHidden.removeAll(lines.map { it.id }.toSet())
+        val selected=trendSelectedDate?.takeIf { it in dates } ?: today
+        val selectedLabel=AwUi.label(host,"",13f,true)
+        var renderLegend: () -> Unit = {}
+        val chart=SentiaDosingTrendChart(host,dates,lines.filter { it.id !in trendHidden },trendRelative,dates.indexOf(selected))
+        space(8)
+        addView(chart,LinearLayout.LayoutParams(-1,dp(222)))
+        space(4)
+        addView(LinearLayout(host).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            addView(selectedLabel,LinearLayout.LayoutParams(0,-2,1f))
+            addView(AwUi.button(host,"Show all").apply {
+                textSize=12f
+                setOnClickListener { trendHidden.removeAll(lines.map { it.id }.toSet()); chart.setLines(lines); renderLegend() }
+            })
+        })
+        space(4)
+        val chips=linkedMapOf<String,TextView>()
+        // A single legend also serves as the selected-day value readout and series filter.
+        fun updateLegend() {
+            val date=dates[chart.selectedIndex]
+            selectedLabel.text=date.format(DateTimeFormatter.ofPattern("EEE, MMM d",Locale.getDefault()))+
+                if(date==today) " · partial day" else ""
+            for(line in lines) {
+                val chip=chips[line.id] ?: continue
+                val selectedLine=line.id !in trendHidden
+                chip.isSelected=selectedLine
+                val value=line.values[chart.selectedIndex]
+                chip.text=line.label+"\n"+(value?.let { fmt(it)+" mL" } ?: "—")
+                chip.contentDescription=line.label+", "+(value?.let { fmt(it)+" milliliters" } ?: "no record")+
+                    if(selectedLine) ", visible, tap to hide" else ", hidden, tap to show"
+                chip.setTextColor(if(selectedLine) line.color else AwUi.MUTED)
+                chip.background=GradientDrawable().apply {
+                    cornerRadius=dp(10).toFloat()
+                    setColor(if(selectedLine) (line.color and 0x00FFFFFF) or 0x18000000 else AwUi.SURFACE)
+                    setStroke(dp(1),if(selectedLine) line.color else AwUi.BORDER)
+                }
+            }
+        }
+        renderLegend={ updateLegend() }
+        lines.chunked(4).forEach { group ->
+            addView(LinearLayout(host).apply {
+                orientation=LinearLayout.HORIZONTAL
+                group.forEach { line ->
+                    val chip=AwUi.label(host,"",12f,true).apply {
+                        gravity=Gravity.CENTER
+                        minimumHeight=dp(44)
+                        setPadding(dp(3),dp(5),dp(3),dp(5))
+                        isFocusable=true
+                        setOnClickListener {
+                            if(line.id in trendHidden) trendHidden.remove(line.id)
+                            else if(lines.count { it.id !in trendHidden }>1) trendHidden.add(line.id)
+                            chart.setLines(lines.filter { it.id !in trendHidden })
+                            updateLegend()
+                        }
+                    }
+                    chips[line.id]=chip
+                    addView(chip,LinearLayout.LayoutParams(0,-2,1f).apply { rightMargin=dp(4) })
+                }
+                repeat(4-group.size) { addView(View(host),LinearLayout.LayoutParams(0,1,1f)) }
+            })
+            space(4)
+        }
+        chart.onDateSelected={ index ->
+            trendSelectedDate=dates[index]
+            updateLegend()
+        }
+        updateLegend()
+        space(3)
+        addView(muted("Tap a day or element. Missing records are gaps, not zero.",11f))
     }
     private fun pumpCard(d: SentiaDoser): View = panel().apply {
         val color=accent(d)
@@ -498,4 +620,130 @@ private class DoseHistoryChart(context: Context, private val values: List<Double
             canvas.drawRoundRect(RectF(left,bottom-bar,left+unit*0.66f,bottom),2f,2f,paint)
         }
     }
+}
+
+internal data class SentiaTrendLine(val id: String,val label: String,val color: Int,val values: List<Double?>) {
+    fun plotted(relative: Boolean): List<Double?> {
+        if(!relative) return values
+        val peak=values.filterNotNull().maxOrNull() ?: return values
+        return values.map { value -> value?.let { if(peak>0) it/peak*100 else 0.0 } }
+    }
+}
+
+private class SentiaDosingTrendChart(
+    context: Context, private val dates: List<LocalDate>, initialLines: List<SentiaTrendLine>,
+    private val relative: Boolean, initialSelection: Int
+) : View(context) {
+    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lines=initialLines
+    var selectedIndex=initialSelection.coerceIn(0,dates.lastIndex)
+        private set
+    var onDateSelected: ((Int)->Unit)? = null
+    private val density=resources.displayMetrics.density
+    private val labelSize=11f*resources.displayMetrics.scaledDensity
+    private val dateFormat=DateTimeFormatter.ofPattern("MMM d",Locale.getDefault())
+    private var leftEdge=0f
+    private var rightEdge=0f
+    init {
+        isClickable=true
+        isFocusable=true
+        contentDescription="Dosing trend chart. Tap a date to see reported values."
+    }
+    fun setLines(newLines: List<SentiaTrendLine>) { lines=newLines; invalidate() }
+    private fun axis(value: Double): String = if(relative) "${value.roundToInt()}%" else
+        java.text.DecimalFormat("0.##",java.text.DecimalFormatSymbols.getInstance(Locale.getDefault())).format(value)
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val transformed=lines.map { it to it.plotted(relative) }
+        val available=transformed.flatMap { it.second }.filterNotNull()
+        val peak=available.maxOrNull() ?: 0.0
+        val scale=if(relative) 100.0 else {
+            val safe=peak.coerceAtLeast(0.1)
+            val step=Math.pow(10.0,kotlin.math.floor(kotlin.math.log10(safe)))/2
+            (kotlin.math.ceil(safe/step)*step).coerceAtLeast(0.1)
+        }
+        paint.textSize=labelSize
+        paint.style=Paint.Style.FILL
+        leftEdge=paint.measureText(axis(scale))+10*density
+        rightEdge=width-7*density
+        val top=9*density
+        val bottom=height-labelSize-13*density
+        if(rightEdge<=leftEdge || bottom<=top) return
+        fun x(i: Int)=leftEdge+(rightEdge-leftEdge)*i/(dates.size-1).coerceAtLeast(1)
+        fun y(v: Double)=bottom-((v/scale).coerceIn(0.0,1.0)*(bottom-top)).toFloat()
+        for(i in 0..3) {
+            val v=scale*i/3
+            val pos=y(v)
+            paint.style=Paint.Style.STROKE; paint.strokeWidth=density; paint.color=AwUi.GRID
+            canvas.drawLine(leftEdge,pos,rightEdge,pos,paint)
+            paint.style=Paint.Style.FILL; paint.color=AwUi.MUTED; paint.textAlign=Paint.Align.RIGHT
+            canvas.drawText(axis(v),leftEdge-5*density,pos+labelSize*0.35f,paint)
+        }
+        paint.style=Paint.Style.FILL
+        paint.color=AwUi.MUTED
+        paint.textAlign=Paint.Align.LEFT
+        canvas.drawText(dates.first().format(dateFormat),leftEdge,bottom+labelSize+6*density,paint)
+        paint.textAlign=Paint.Align.CENTER
+        if(dates.size>4) {
+            val mid=dates.size/2
+            canvas.drawText(dates[mid].format(dateFormat),x(mid),bottom+labelSize+6*density,paint)
+        }
+        paint.textAlign=Paint.Align.RIGHT
+        canvas.drawText("Today",rightEdge,bottom+labelSize+6*density,paint)
+        // A single cursor highlights the corresponding raw values in the legend.
+        paint.style=Paint.Style.STROKE
+        paint.color=AwUi.MUTED
+        paint.strokeWidth=density
+        paint.pathEffect=DashPathEffect(floatArrayOf(3*density,3*density),0f)
+        canvas.drawLine(x(selectedIndex),top,x(selectedIndex),bottom,paint)
+        paint.pathEffect=null
+        if(available.isEmpty()) {
+            paint.style=Paint.Style.FILL; paint.textAlign=Paint.Align.CENTER; paint.color=AwUi.MUTED
+            canvas.drawText("No records for visible pumps",(leftEdge+rightEdge)/2,(top+bottom)/2,paint)
+            return
+        }
+        transformed.forEach { (line,values) ->
+            paint.color=line.color
+            paint.strokeWidth=1.8f*density
+            paint.strokeCap=Paint.Cap.ROUND
+            paint.style=Paint.Style.STROKE
+            // Leave true gaps wherever the vendor returned no record.
+            for(i in 1 until values.size) {
+                val previous=values[i-1]; val current=values[i]
+                if(previous!=null && current!=null) {
+                    if(i==values.lastIndex) paint.pathEffect=DashPathEffect(floatArrayOf(4*density,4*density),0f)
+                    canvas.drawLine(x(i-1),y(previous),x(i),y(current),paint)
+                    paint.pathEffect=null
+                }
+            }
+            values.forEachIndexed { i,value ->
+                if(value==null) return@forEachIndexed
+                val isolated=(i==0 || values[i-1]==null) && (i==values.lastIndex || values[i+1]==null)
+                if(dates.size<=7 || i==selectedIndex || isolated) {
+                    paint.style=if(i==values.lastIndex) Paint.Style.STROKE else Paint.Style.FILL
+                    paint.strokeWidth=1.5f*density
+                    canvas.drawCircle(x(i),y(value),if(i==selectedIndex) 3.5f*density else 2.0f*density,paint)
+                }
+            }
+        }
+        paint.style=Paint.Style.FILL
+    }
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when(event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> return true
+            MotionEvent.ACTION_UP -> {
+                if(rightEdge>leftEdge) {
+                    selectedIndex=(((event.x-leftEdge)/(rightEdge-leftEdge))*(dates.size-1)).roundToInt().coerceIn(0,dates.lastIndex)
+                    onDateSelected?.invoke(selectedIndex)
+                    contentDescription="Dosing trend chart. Selected "+dates[selectedIndex].format(dateFormat)
+                    invalidate()
+                }
+                performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return true
+    }
+    override fun performClick(): Boolean { super.performClick(); return true }
 }
