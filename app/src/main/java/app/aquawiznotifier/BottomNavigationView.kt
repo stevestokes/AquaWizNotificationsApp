@@ -48,6 +48,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
         addItem("home", "Home", R.drawable.ic_nav_home)
         addItem("history", "History", R.drawable.ic_nav_history)
         addItem("reef", "Reef", android.R.drawable.ic_menu_compass)
+        addItem("sentia", "Sentia", R.drawable.ic_nav_sentia)
         addItem("status", "Status", R.drawable.ic_nav_status)
         addItem("config", "Config", R.drawable.ic_nav_config)
         setStatusVisible(showStatus)
@@ -69,7 +70,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             minimumHeight = dp(56)
-            setPadding(dp(3), dp(6), dp(3), dp(6))
+            setPadding(dp(1), dp(6), dp(1), dp(6))
             isClickable = true
             isFocusable = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -90,7 +91,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
             })
         }
         pill.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            setMargins(dp(4), 0, dp(4), 0)
+            setMargins(dp(2), 0, dp(2), 0)
         })
         items[section] = Item(section, item, icon, label)
     }
@@ -142,7 +143,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
     }
     override fun onDetachedFromWindow() { resizeAnimator?.cancel(); animatedWidth = null; super.onDetachedFromWindow() }
 
-    private fun desiredWidth(count: Int) = dp((64 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
+    private fun desiredWidth(count: Int) = dp((60 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
 
     fun setBottomInset(inset: Int) {
         if (bottomInset == inset) return
