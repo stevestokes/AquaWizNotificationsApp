@@ -331,9 +331,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                 orientation=LinearLayout.VERTICAL
                 val symbol=d.elementSymbol
                 if(symbol!=null) {
-                    addView(AwUi.label(host,symbol,30f,true).apply { setTextColor(color) })
+                    addView(AwUi.label(host,symbol,54f,true).apply { setTextColor(color) })
                     space(3)
-                    addView(AwUi.label(host,d.supplement,14f,true))
+                    addView(AwUi.label(host,d.supplement,15f,true))
                 } else {
                     addView(AwUi.label(host,d.supplement,19f,true))
                 }
@@ -383,7 +383,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         val h=history[id].orEmpty()
         val container=LinearLayout(host).apply { orientation=LinearLayout.VERTICAL; val p=dp(14);setPadding(p,p,p,p) }
         if(d.elementSymbol!=null) {
-            container.addView(AwUi.label(host,d.supplement,17f,true)); container.space(4)
+            container.addView(AwUi.label(host,d.elementSymbol!!,54f,true).apply { setTextColor(accent(d)) })
+            container.space(3)
+            container.addView(AwUi.label(host,d.supplement,17f,true)); container.space(6)
         }
         container.addView(muted(d.tank+" · Read-only"))
         container.space(8)
@@ -438,7 +440,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             addView(metricRow(week,month))
             space(10); addView(rangeBody); range(7)
         })
-        AlertDialog.Builder(host).setTitle(d.elementSymbol ?: d.supplement)
+        AlertDialog.Builder(host).apply { if(d.elementSymbol==null) setTitle(d.supplement) }
             .setView(ScrollView(host).apply { addView(container) }).setPositiveButton("Done",null).show()
     }
 }
