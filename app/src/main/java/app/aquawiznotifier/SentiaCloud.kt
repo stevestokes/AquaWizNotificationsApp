@@ -69,8 +69,18 @@ internal object ReefElementSymbols {
         "bromine" to "Br", "bromide" to "Br", "sulfur" to "S", "sulphur" to "S"
     )
     private val symbols = names.values.associateBy { it.lowercase(java.util.Locale.ROOT) }
+    data class Label(val name: String, val concentration: String? = null)
+    // Concentration suffixes are presentation metadata, not part of the element's identity.
+    private val concentrationSuffix = Regex("""^(.+?)\s*(?:@\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(?:[x×]|\(\s*x\s*\))\s*\)?\s*$""",RegexOption.IGNORE_CASE)
+    fun label(raw: String): Label {
+        val value=raw.trim()
+        val match=concentrationSuffix.matchEntire(value) ?: return Label(value)
+        val name=match.groupValues[1].trim().trimEnd('@').trim()
+        if(name.isBlank()) return Label(value)
+        return Label(name,match.groupValues[2]+"×")
+    }
     fun resolve(name: String, reportedSymbol: String?): String? =
-        names[name.trim().lowercase(java.util.Locale.ROOT)] ?:
+        names[label(name).name.lowercase(java.util.Locale.ROOT)] ?:
         reportedSymbol?.trim()?.lowercase(java.util.Locale.ROOT)?.let { symbols[it] }
 }
 internal data class SentiaDoser(
@@ -81,6 +91,8 @@ internal data class SentiaDoser(
     val schedules: List<SentiaSchedule> = emptyList(),
     val reportedSymbol: String? = null
 ) {
+    val displayName: String get() = ReefElementSymbols.label(supplement).name
+    val concentrationLabel: String? get() = ReefElementSymbols.label(supplement).concentration
     val elementSymbol: String? get() = ReefElementSymbols.resolve(supplement,reportedSymbol)
     val reservoirFraction: Double? get() = if (capacityMl != null && capacityMl > 0 && remainingMl != null) (remainingMl/capacityMl).coerceIn(0.0,1.0) else null
     val daysLeft: Double? get() = if (active && dailySchedule && dailyMl != null && dailyMl > 0 && remainingMl != null) remainingMl/dailyMl else null
