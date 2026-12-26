@@ -42,6 +42,13 @@ class SentiaTest {
         assertEquals("5×",pump.concentrationLabel)
         assertEquals("Iron @5×",pump.supplement)
     }
+    @Test fun trendRelativeScaleKeepsMissingDaysDistinct() {
+        val line=SentiaTrendLine("pump","Fe",0,listOf(0.0,null,2.5,5.0))
+        assertEquals(listOf(0.0,null,2.5,5.0),line.plotted(false))
+        assertEquals(listOf(0.0,null,50.0,100.0),line.plotted(true))
+        assertEquals(listOf(0.0,null),line.copy(values=listOf(0.0,null)).plotted(true))
+        assertEquals(listOf(null,null),line.copy(values=listOf(null,null)).plotted(true))
+    }
     @Test fun inventory() {
         val d=SentiaData.inventory(sample).single()
         assertEquals(20.0,d.remainingMl!!,0.001)
