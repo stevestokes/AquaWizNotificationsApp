@@ -16,7 +16,6 @@ import android.view.Gravity
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.drawable.GradientDrawable
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 import android.widget.*
@@ -328,19 +327,25 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         val color=accent(d)
         addView(LinearLayout(host).apply {
             gravity=Gravity.CENTER_VERTICAL
-            addView(AwUi.label(host,d.supplement.take(2).uppercase(Locale.ROOT),16f,true).apply {
-                gravity=Gravity.CENTER
-                setTextColor(color)
-                background=GradientDrawable().apply { cornerRadius=dp(12).toFloat(); setColor((color and 0x00FFFFFF) or 0x22000000) }
-            },LinearLayout.LayoutParams(dp(42),dp(42)))
             addView(LinearLayout(host).apply {
                 orientation=LinearLayout.VERTICAL
-                addView(AwUi.label(host,d.supplement,17f,true))
-                space(3)
+                val symbol=d.elementSymbol
+                if(symbol!=null) {
+                    addView(AwUi.label(host,symbol,30f,true).apply { setTextColor(color) })
+                    space(3)
+                    addView(AwUi.label(host,d.supplement,14f,true))
+                } else {
+                    addView(AwUi.label(host,d.supplement,19f,true))
+                }
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(LinearLayout(host).apply {
+                orientation=LinearLayout.VERTICAL
+                gravity=Gravity.END
+                addView(AwUi.label(host,if(d.warning!=null) "Refill" else if(notices(d).isNotEmpty()) "Review" else "›",15f,true).apply {
+                    setTextColor(if(notices(d).isNotEmpty()) AwUi.WARNING else AwUi.MUTED)
+                })
+                space(4)
                 addView(muted(if(d.active) "Schedule active" else "Schedule inactive"))
-            },LinearLayout.LayoutParams(0,-2,1f).apply { leftMargin=dp(10) })
-            addView(AwUi.label(host,if(d.warning!=null) "Refill" else if(notices(d).isNotEmpty()) "Review" else "›",15f,true).apply {
-                setTextColor(if(notices(d).isNotEmpty()) AwUi.WARNING else AwUi.MUTED)
             })
         })
         space(12)
@@ -377,6 +382,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         val d=dosers.firstOrNull { it.id==id } ?: return
         val h=history[id].orEmpty()
         val container=LinearLayout(host).apply { orientation=LinearLayout.VERTICAL; val p=dp(14);setPadding(p,p,p,p) }
+        if(d.elementSymbol!=null) {
+            container.addView(AwUi.label(host,d.supplement,17f,true)); container.space(4)
+        }
         container.addView(muted(d.tank+" · Read-only"))
         container.space(8)
         addPanel(container,panel().apply {
@@ -430,7 +438,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             addView(metricRow(week,month))
             space(10); addView(rangeBody); range(7)
         })
-        AlertDialog.Builder(host).setTitle(d.supplement)
+        AlertDialog.Builder(host).setTitle(d.elementSymbol ?: d.supplement)
             .setView(ScrollView(host).apply { addView(container) }).setPositiveButton("Done",null).show()
     }
 }
