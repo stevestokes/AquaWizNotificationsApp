@@ -170,6 +170,32 @@ class SentiaTest {
         repeat(2) { assertThrows(SentiaError::class.java) { reader.read { cloud.inventory(it) } } }
         assertEquals(1,logins)
     }
+    @Test fun maintenanceExcludesPrimingWithoutChangingRawDose() {
+        val day=LocalDate.parse("2026-12-26")
+        val m=SentiaMaintenance("pump",day,"Cobalt","Reef",40.0,500.0,"Primed empty line",java.time.Instant.parse("2026-12-26T16:00:00Z"))
+        val raw=listOf(SentiaDose(day,40.0),SentiaDose(day.minusDays(1),2.0))
+        assertEquals(0.0,m.actualMl(40.0)!!,0.00001)
+        assertEquals(2.5,m.actualMl(42.5)!!,0.00001)
+        assertNull(m.actualMl(null))
+        assertNull(m.actualMl(20.0))
+        assertEquals(40.0,raw.first().ml,0.00001)
+        assertEquals(listOf(SentiaDose(day,0.0),raw[1]),correctedSentiaHistory(raw,listOf(m)))
+        assertEquals(raw,correctedSentiaHistory(raw,emptyList()))
+        assertEquals(m,SentiaMaintenance.read(m.json()))
+    }
+    @Test fun maintenanceTimelineRetainsOriginalAndRefill() {
+        val day=LocalDate.parse("2026-12-26")
+        val m=SentiaMaintenance("pump",day,"Cobalt","Reef",40.0,500.0,"Primed empty line",java.time.Instant.parse("2026-12-26T16:00:00Z"))
+        val raw=TankEvent("dose:pump:$day","Dosing","Sentia · Reef","Cobalt","42.5 mL",day=day)
+        val rows=sentiaMaintenanceEvents(listOf(raw),listOf(m))
+        assertEquals(2,rows.size)
+        assertTrue(rows.first().detail.contains("2.5 mL actual"))
+        assertTrue(rows.first().detail.contains("42.5 mL reported"))
+        assertTrue(rows.last().detail.contains("Refilled 500.0 mL"))
+        assertTrue(rows.last().detail.contains("Primed empty line"))
+        assertEquals("42.5 mL",raw.detail)
+        assertEquals(listOf(raw),sentiaMaintenanceEvents(listOf(raw),emptyList()))
+    }
     @Test fun scheduleWindowUsesMinutes() {
         val s=SentiaSchedule(true,10.0,2.5,4,660,1260,1,listOf(false,false,false,false,false,false,false))
         assertEquals("Every day",s.recurrence())
