@@ -113,80 +113,321 @@ internal fun reefSignals(report:JSONObject, log:JSONObject, history:List<Measure
 }
 
 private fun Context.reefOn()=getSharedPreferences("reef_options",0).let{it.getBoolean("apex",false)&&it.getBoolean("supabase",false)}
-private fun SecureStore.deviceKey()=selectedDevice()?:session()?.devices?.firstOrNull().orEmpty()
-private fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_"+store.deviceKey()+"_"+JSONObject(store.reefSession()?:"{}").optString("ref"),0)
+internal fun SecureStore.deviceKey()=selectedDevice()?:session()?.devices?.firstOrNull().orEmpty()
+internal fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_"+store.deviceKey()+"_"+JSONObject(store.reefSession()?:"{}").optString("ref"),0)
 internal class ReefInsights(private val host:Activity,private val store:SecureStore):ScrollView(host){
-    private val body=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;val p=AwUi.dp(host,16);setPadding(p,p,p,p)}
-    init{addView(body)}
-    private var version=0
-    private fun title(t:String){body.addView(AwUi.label(host,t,23f,true))}
-    private fun card(name:String,value:String){
-        val p=AwUi.dp(host,14)
-        val box=LinearLayout(host).apply{
-            orientation=LinearLayout.VERTICAL
-            background=AwUi.surface(host)
-            setPadding(p,p,p,p)
-            addView(AwUi.label(host,name,16f,true))
-            addView(AwUi.label(host,value,14f).apply{setPadding(0,p/2,0,0)})
-        }
-        body.addView(box,LinearLayout.LayoutParams(-1,-2).apply{topMargin=p})
+    private val body=LinearLayout(host).apply {
+        orientation=LinearLayout.VERTICAL
+        val p=AwUi.dp(host,16); setPadding(p,p,p,p)
     }
-    private fun action(t:String,f:()->Unit){body.addView(AwUi.button(host,t).apply{setOnClickListener{f()}})}
+    private data class Dashboard(val report:JSONObject,val cards:List<Pair<String,String>>,val log:JSONObject)
+    private var version=0
+    private var loading=false
+    private var lastFetch=0L
+    private var error=false
+    private var cache:Dashboard?=null
+    private var account:android.content.SharedPreferences?=null
+    private var statusLabel:TextView?=null
+    private var refreshButton:Button?=null
+    private val expanded=mutableSetOf<String>()
+    init {
+        isFillViewport=true
+        setBackgroundColor(AwUi.HOME_BACKGROUND)
+        addView(body,FrameLayout.LayoutParams(-1,-2))
+    }
+    private fun dp(n:Int)=AwUi.dp(host,n)
     private fun today()=LocalDate.now(ZoneId.of("America/Detroit"))
-    fun refresh(){
-        val ticket=++version
-        body.removeAllViews();title("Reef intelligence")
-        if(!host.reefOn()||store.reefSession()==null){card("Connect your reef","Enable Apex and Supabase in Config and sign in.");return}
+    private fun muted(t:String,size:Float=12f)=AwUi.label(host,t,size).apply { setTextColor(AwUi.MUTED) }
+    private fun LinearLayout.space(n:Int=8)=addView(android.view.View(host),LinearLayout.LayoutParams(1,dp(n)))
+    private fun panel(padding:Int=14)=LinearLayout(host).apply {
+        orientation=LinearLayout.VERTICAL
+        background=AwUi.surface(host)
+        val p=dp(padding);setPadding(p,p,p,p)
+    }
+    private fun addCard(parent:LinearLayout,view:android.view.View) {
+        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+    }
+    private fun section(title:String) {
+        body.space(5)
+        body.addView(AwUi.label(host,title,17f,true))
+        body.space(8)
+    }
+    private fun row(vararg items:android.view.View)=LinearLayout(host).apply {
+        orientation=LinearLayout.HORIZONTAL
+        gravity=android.view.Gravity.CENTER_VERTICAL
+        items.forEachIndexed { i,v -> addView(v,LinearLayout.LayoutParams(0,-2,1f).apply { if(i>0)leftMargin=dp(8) }) }
+    }
+    private fun metric(title:String,value:String,detail:String?=null,color:Int=AwUi.INK)=LinearLayout(host).apply {
+        orientation=LinearLayout.VERTICAL
+        addView(muted(title,11f))
+        space(3)
+        addView(AwUi.label(host,value,20f,true).apply{setTextColor(color)})
+        if(!detail.isNullOrBlank()){space(2);addView(muted(detail,10f))}
+    }
+    private fun displayTime(raw:String):String=runCatching {
+        Instant.parse(raw).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a",Locale.getDefault()))
+    }.getOrDefault(raw.take(16))
+    private fun header(connected:Boolean) {
+        body.addView(AwUi.label(host,"Reef Intelligence",28f,true))
+        body.space(3)
+        statusLabel=muted(when {
+            !connected -> "Connect Apex to get started"
+            loading -> "Updating reef data…"
+            error -> if(cache==null) "Update failed · no current report" else "Update failed · showing last available report"
+            lastFetch>0L -> "Updated "+Instant.ofEpochMilli(lastFetch).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a",Locale.getDefault()))
+            else -> "Equipment and water chemistry"
+        })
+        body.addView(statusLabel)
+        body.space(12)
+        if(connected) {
+            val logButton=AwUi.button(host,"Log entry",true).apply { setOnClickListener {
+                val log=JSONObject(host.book(store).getString("log","{}") ?: "{}");entry(log)
+            } }
+            refreshButton=AwUi.button(host,"Refresh").apply { isEnabled=!loading;setOnClickListener { refresh(true) } }
+            body.addView(row(logButton,refreshButton!!))
+            body.space(12)
+        }
+    }
+    private fun fold(key:String,title:String,summary:String?,color:Int=AwUi.BLUE,content:LinearLayout.()->Unit):LinearLayout=panel(12).apply {
+        val arrow=AwUi.label(host,"",16f,true).apply {setTextColor(AwUi.MUTED)}
+        val details=LinearLayout(host).apply {
+            orientation=LinearLayout.VERTICAL
+            space(10);content()
+        }
+        val subtitle=summary?.takeIf { it.isNotBlank() }?.let { muted(it,12f).apply { maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END } }
+        val heading=LinearLayout(host).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(android.view.View(host).apply { background=android.graphics.drawable.GradientDrawable().apply{
+                shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(color)
+            } },LinearLayout.LayoutParams(dp(8),dp(8)).apply { rightMargin=dp(10) })
+            addView(LinearLayout(host).apply {
+                orientation=LinearLayout.VERTICAL
+                addView(AwUi.label(host,title,15f,true))
+                subtitle?.let { space(3);addView(it) }
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(arrow)
+            minimumHeight=dp(44)
+            isFocusable=true
+            setOnClickListener {
+                if(key in expanded)expanded.remove(key) else expanded.add(key)
+                val show=key in expanded
+                details.visibility=if(show)android.view.View.VISIBLE else android.view.View.GONE
+                subtitle?.visibility=if(show)android.view.View.GONE else android.view.View.VISIBLE
+                arrow.text=if(show)"⌃" else "⌄"
+                contentDescription=title+if(show)", expanded" else ", collapsed"
+            }
+        }
+        addView(heading);addView(details)
+        val show=key in expanded
+        details.visibility=if(show)android.view.View.VISIBLE else android.view.View.GONE
+        subtitle?.visibility=if(show)android.view.View.GONE else android.view.View.VISIBLE
+        arrow.text=if(show)"⌃" else "⌄"
+        heading.contentDescription=title+if(show)", expanded" else ", collapsed"
+    }
+    private fun incident(prefs:android.content.SharedPreferences,i:JSONObject):LinearLayout=panel(12).apply {
+        val id=i.getString("id")
+        val open=i.isNull("closed_at")
+        addView(LinearLayout(host).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(AwUi.label(host,if(open)"Open alert" else "Resolved",13f,true).apply {
+                setTextColor(if(open)AwUi.WARNING else AwUi.SUCCESS)
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(muted(displayTime(i.optString("opened_at")),11f))
+        })
+        space(6)
+        addView(AwUi.label(host,i.optString("message"),14f))
+        space(8)
+        val feedback=AwUi.button(host,prefs.getString(id,null)?:"Review alert").apply {
+            textSize=12f
+            setOnClickListener {
+                AlertDialog.Builder(host).setTitle("Alert feedback").setItems(arrayOf("Confirmed","Dismissed","Clear feedback")){_,which->
+                    prefs.edit().putString(id,listOf("Confirmed","Dismissed",null)[which]).apply()
+                    TankLog.record(host,TankLog.reef(store),TankEvent("feedback:"+id+":"+Instant.now(),"Alerts+Reef+Manual","Alert feedback",listOf("Confirmed","Dismissed","Feedback cleared")[which],i.optString("message"),Instant.now()))
+                    render()
+                }.show()
+            }
+        }
+        addView(feedback)
+    }
+    private fun latestTest(report:JSONObject,log:JSONObject,key:String):Pair<String,Double>? {
+        val entries=mutableMapOf<String,Double>()
+        report.rows("tests").filter{it.optString("analyte").equals(key,true)}.forEach {
+            val date=runCatching{Instant.parse(it.getString("at_time")).atZone(ZoneId.of("America/Detroit")).toLocalDate().toString()}.getOrNull()
+            val value=it.optDouble("reading",Double.NaN)
+            if(date!=null && value.isFinite()) entries.putIfAbsent(date,value)
+        }
+        log.keys().asSequence().filter{it.length==10}.forEach { date ->
+            log.optJSONObject(date)?.optDouble(key,Double.NaN)?.takeIf{it.isFinite()}?.let{entries[date]=it}
+        }
+        return entries.maxByOrNull { it.key }?.let { it.key to it.value }
+    }
+    private fun number(n:Double?,digits:Int=1):String=if(n!=null && n.isFinite()) String.format(Locale.getDefault(),"%.${digits}f",n) else "—"
+    private fun render() {
+        val oldY=scrollY
+        body.removeAllViews()
+        val connected=host.reefOn()&&store.reefSession()!=null
+        header(connected)
+        if(!connected) {
+            addCard(body,panel().apply {
+                addView(AwUi.label(host,"Connect your reef",19f,true));space(8)
+                addView(muted("Enable Apex and Supabase in Config, then sign in.",14f))
+            })
+            return
+        }
+        val data=cache
+        if(data==null) {
+            addCard(body,panel().apply {
+                addView(AwUi.label(host,if(loading)"Loading reef intelligence…" else "Report unavailable",18f,true))
+                space(7);addView(muted(if(loading)"Checking equipment and test history." else "Check your connection and project migration. No current assessment.",13f))
+            })
+            return
+        }
+        val report=data.report
+        val cards=data.cards
+        val log=data.log
         val prefs=host.book(store)
-        val log=JSONObject(prefs.getString("log","{}")!!)
-        action("Log tests or maintenance"){entry(log)}
-        action("Refresh"){refresh()}
-        val loading=AwUi.label(host,"Checking equipment…",14f)
-        body.addView(loading)
+        val check=report.optJSONObject("check")?:JSONObject()
+        val at=runCatching{Instant.parse(check.getString("at"))}.getOrNull()
+        val overdue=at==null||at.isBefore(Instant.now().minusSeconds(720))
+        val incidents=report.rows("incidents")
+        val active=incidents.filter{it.isNull("closed_at")}
+        val review=cards.firstOrNull { it.first.startsWith("Daily review") }?.second
+        val reviewWarning=review!=null && !review.startsWith("No combined warning")
+        val status=when {
+            active.isNotEmpty()->"Equipment needs attention"
+            overdue->"Monitor overdue"
+            reviewWarning->"Water chemistry needs review"
+            else->"No open equipment alerts"
+        }
+        val statusColor=if(active.isNotEmpty()||overdue||reviewWarning)AwUi.WARNING else AwUi.SUCCESS
+        addCard(body,panel().apply {
+            addView(AwUi.label(host,status,18f,true).apply{setTextColor(statusColor)})
+            space(12)
+            addView(row(metric("Open alerts","${active.size}",color=if(active.isNotEmpty())AwUi.WARNING else AwUi.INK),
+                metric("Monitor",if(overdue)"Overdue" else "Current",at?.let { displayTime(it.toString()) },if(overdue)AwUi.WARNING else AwUi.SUCCESS)))
+            review?.let { space(12);addView(muted("Daily review",11f));space(3);addView(AwUi.label(host,it,13f).apply { if(reviewWarning)setTextColor(AwUi.WARNING) }) }
+        })
+        if(active.isNotEmpty()) {
+            section("Active alerts")
+            active.forEach{addCard(body,incident(prefs,it))}
+        }
+        section("Water chemistry")
+        val last=report.rows("days").firstOrNull{it.optInt("samples")>=1320 && it.optString("d")<today().toString()}
+        val day=last?.optString("d")?.takeIf { it.isNotBlank() }
+        fun testMetric(label:String,key:String,unit:String,digits:Int):android.view.View {
+            val reading=latestTest(report,log,key)
+            return metric(label,number(reading?.second,digits),reading?.let{unit+" · "+it.first.takeLast(5)}?:unit)
+        }
+        fun dailyMetric(label:String,key:String,manual:String,unit:String,digits:Int):android.view.View {
+            val reading=latestTest(report,log,manual)
+            val v=last?.optDouble(key,Double.NaN)?.takeIf{it.isFinite()}
+            val useManual=reading!=null && (v==null || day==null || reading.first>day)
+            val date=if(useManual)reading?.first else day
+            return metric(label,number(if(useManual)reading?.second else v,digits),unit+(date?.let{" · "+it.takeLast(5)}?:""))
+        }
+        addCard(body,panel().apply {
+            addView(row(testMetric("NO₃","NO3","ppm",1),testMetric("PO₄","PO4","ppm",2)))
+            space(12)
+            addView(row(dailyMetric("Alkalinity","alk","Alk","dKH",2),dailyMetric("Calcium","ca","Ca","ppm",0)))
+            space(12)
+            val low=last?.optDouble("low",Double.NaN)?.takeIf{it.isFinite()}
+            val high=last?.optDouble("high",Double.NaN)?.takeIf{it.isFinite()}
+            addView(row(dailyMetric("Magnesium","mg","Mg","ppm",0),
+                metric("Display pH",if(low!=null && high!=null)number(low,2)+"–"+number(high,2) else "—",day?.let { "Daily range · "+it.takeLast(5) })))
+        })
+        section("Insights")
+        val notes=cards.filter{it.first.matches(Regex("""^\d{4}-\d{2}-\d{2}.*"""))}
+        val regular=cards.filter{it !in notes && !it.first.startsWith("Daily review")}
+        regular.forEach { (name,value)->
+            val lines=value.lines().filter{it.isNotBlank()}
+            val actionable=lines.firstOrNull { line ->
+                listOf("Verify ","Check ","Retest","Inspect ","Possible ","Weekly test due","Rapid ").any { line.contains(it,true) }
+            }
+            val summary=actionable ?: when {
+                name.startsWith("Nutrients")->lines.lastOrNull()
+                name.startsWith("Trident")->lines.lastOrNull()
+                else->lines.firstOrNull()
+            }
+            addCard(body,fold("signal:"+name.substringBefore(" · "),name,summary,if(actionable!=null)AwUi.WARNING else AwUi.BLUE) {
+                lines.forEachIndexed { i,line ->
+                    if(i>0)space(7)
+                    addView(AwUi.label(host,line,13f))
+                }
+            })
+        }
+        val equipment=listOf(check.optString("reactor"),check.optString("power")).filter{it.isNotBlank()}
+        addCard(body,fold("equipment","Equipment status",if(overdue)"Last check overdue" else "Last check "+(at?.let{displayTime(it.toString())}?:"—"),statusColor) {
+            equipment.forEachIndexed { i,line -> if(i>0)space(8);addView(AwUi.label(host,line,13f)) }
+            if(equipment.isEmpty())addView(muted("No equipment details reported."))
+        })
+        val past=incidents.filterNot{it.isNull("closed_at")}
+        val confirmed=past.filter{prefs.getString(it.getString("id"),null)=="Confirmed"}
+        val patterns=confirmed.flatMap{event->
+            val day=runCatching{Instant.parse(event.getString("opened_at")).atZone(ZoneId.of("America/Detroit")).toLocalDate()}.getOrNull()
+            if(day==null)emptyList() else (1L..3L).mapNotNull{log.optJSONObject(day.minusDays(it).toString())?.optString("Note")?.lowercase()?.trim()?.takeIf{it.isNotEmpty()}}
+        }.groupingBy{it}.eachCount().filterValues{it>=2}
+        section("Journal & history")
+        addCard(body,fold("journal","Recent observations","${notes.size} journal notes") {
+            if(notes.isEmpty())addView(muted("No observations recorded."))
+            notes.forEachIndexed { i,(name,value)->
+                if(i>0)space(10)
+                addView(AwUi.label(host,name,13f,true));space(3);addView(muted(value,12f))
+            }
+            patterns.forEach { (note,count)->
+                space(10);addView(AwUi.label(host,"Repeated observation",13f,true))
+                addView(muted(note+" · "+count+" matches in the three days before confirmed incidents. Check for coincidence."))
+            }
+        })
+        val dismissed=past.count { prefs.getString(it.getString("id"),null)=="Dismissed" }
+        addCard(body,fold("incidents","Resolved alerts","${past.size} recent · ${confirmed.size} confirmed · $dismissed dismissed") {
+            if(past.isEmpty())addView(muted("No resolved incidents."))
+            past.take(8).forEach{addCard(this,incident(prefs,it))}
+        })
+        post { scrollTo(0,oldY) }
+    }
+    fun refresh(force:Boolean=false){
+        val connected=host.reefOn()&&store.reefSession()!=null
+        if(!connected) {
+            version++;loading=false;cache=null;account=null;expanded.clear();error=false;lastFetch=0L;render();return
+        }
+        val prefs=host.book(store)
+        if(account!=prefs) {
+            version++;loading=false;cache=null;account=prefs;expanded.clear();error=false;lastFetch=0L;scrollTo(0,0)
+        }
+        if(loading && !force)return
+        if(loading && force){version++;loading=false}
+        if(!force && cache!=null && System.currentTimeMillis()-lastFetch<30000L)return
+        val ticket=++version
+        loading=true
+        val log=JSONObject(prefs.getString("log","{}") ?: "{}")
+        if(cache==null)render() else {
+            statusLabel?.text="Updating reef data…"
+            refreshButton?.isEnabled=false
+        }
         thread{
             val result=runCatching{
                 val report=ReefReader.withReader(store){api,token->api.report(token)}
                 val serial=store.deviceKey()
-                report to reefSignals(report,log,store.measurementHistory().filter{it.first.equals(serial,true)}.map{it.second},today())
+                Dashboard(report,reefSignals(report,log,store.measurementHistory().filter{it.first.equals(serial,true)}.map{it.second},today()),log)
             }
             host.runOnUiThread{
-                if(ticket!=version||host.isDestroyed||!host.reefOn()||prefs!=host.book(store))return@runOnUiThread
-                body.removeView(loading)
-                result.onSuccess{(report,cards)->
-                    val check=report.optJSONObject("check")?:JSONObject()
-                    val at=runCatching{Instant.parse(check.getString("at"))}.getOrNull()
-                    val old=at==null||at.isBefore(Instant.now().minusSeconds(720))
-                    val incidents=report.rows("incidents")
-                    val active=incidents.filter{it.isNull("closed_at")}
-                    card(if(old)"Monitor overdue" else "Equipment · "+active.size+" open",listOfNotNull(at?.atZone(ZoneId.systemDefault())?.toLocalDateTime()?.toString()?.take(16),check.optString("reactor"),check.optString("power")).joinToString("\n"))
-                    fun incident(i:JSONObject){
-                        val id=i.getString("id")
-                        card((if(i.isNull("closed_at"))"Open" else "Resolved")+" · "+i.optString("opened_at").take(16)+" UTC",i.optString("message"))
-                        action(prefs.getString(id,null)?:"Confirm or dismiss"){
-                            AlertDialog.Builder(host).setItems(arrayOf("Confirmed","Dismissed","Clear feedback")){_,which->
-                                prefs.edit().putString(id,listOf("Confirmed","Dismissed",null)[which]).apply();refresh()
-                            }.show()
-                        }
-                    }
-                    active.forEach(::incident)
-                    cards.forEach{card(it.first,it.second)}
-                    val past=incidents.filterNot{it.isNull("closed_at")}
-                    val confirmed=past.filter{prefs.getString(it.getString("id"),null)=="Confirmed"}
-                    val patterns=confirmed.flatMap{event->
-                        val day=Instant.parse(event.getString("opened_at")).atZone(ZoneId.of("America/Detroit")).toLocalDate()
-                        (1L..3L).mapNotNull{log.optJSONObject(day.minusDays(it).toString())?.optString("Note")?.lowercase()?.trim()?.takeIf{it.isNotEmpty()}}
-                    }.groupingBy{it}.eachCount().filterValues{it>=2}
-                    patterns.forEach{(note,count)->card("Repeated observation",note+" · "+count+" matches in the three days before confirmed incidents. Check for coincidence.")}
-                    if(past.isNotEmpty()){
-                        card("Recent incidents","Confirmed "+past.count{prefs.getString(it.getString("id"),null)=="Confirmed"}+" · dismissed "+past.count{prefs.getString(it.getString("id"),null)=="Dismissed"})
-                        past.take(8).forEach(::incident)
-                    }
-                }.onFailure{card("Report unavailable","Check connection and project migration. No current assessment.")}
+                if(ticket!=version||host.isDestroyed)return@runOnUiThread
+                if(!host.reefOn()||prefs!=host.book(store)){loading=false;return@runOnUiThread}
+                loading=false;error=result.isFailure;lastFetch=System.currentTimeMillis()
+                result.onSuccess{
+                    cache=it
+                    TankLog.report(host,TankLog.reef(store),it.report)
+                    val review=it.cards.firstOrNull{card->card.first.startsWith("Daily review")}
+                    if(review!=null) TankLog.record(host,TankLog.reef(store),TankEvent("review:"+today(),"Reef","Reef Intelligence","Daily review",review.second,day=today()))
+                }
+                render()
             }
         }
     }
+    internal fun journalFromHistory(){ entry(JSONObject(host.book(store).getString("log","{}")?:"{}")) }
     private fun entry(log:JSONObject){
-        val form=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL}
+        val form=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;val p=dp(14);setPadding(p,p,p,p)}
         val inputs=listOf("Date","NO3","PO4","Alk","Ca","Mg","Supply","Note").associateWith{k->
             EditText(host).apply{
                 hint=when(k){"Date"->"YYYY-MM-DD · Eastern";"Supply"->"Total delivered dKH for day";"Note"->"Maintenance / water change / observation";else->k+if(k=="Alk")" dKH" else " ppm"}
@@ -210,15 +451,26 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
             }
             log.put(d.toString(),row)
             host.book(store).edit().putString("log",log.toString()).apply()
-            dialog.dismiss();refresh()
+            TankLog.changed?.invoke()
+            dialog.dismiss();refresh(true)
         }
     }
 }
+internal fun criticalReefAlert(rule:String,message:String):Boolean = when {
+    rule=="reactor_high_plateau" || rule=="telemetry" -> true
+    rule.startsWith("power_deviation.") -> message.startsWith("ReturnW ·") ||
+        message.startsWith("Frag-returnW ·") || message.startsWith("CA-CO2W ·")
+    rule.isEmpty() -> message.startsWith("Reactor pH sustained high") ||
+        message.startsWith("Apex feed missing")
+    else -> false
+}
+
 internal fun checkReefAlerts(context:Context,store:SecureStore){
     if(!context.reefOn()||store.reefSession()==null)return
     val prefs=context.book(store)
     val report=ReefReader.withReader(store){api,token->api.report(token)}
     if(!context.reefOn()||prefs!=context.book(store))return
+    TankLog.report(context,TankLog.reef(store),report)
     val manager=context.getSystemService(NotificationManager::class.java)?:return
     if(!manager.areNotificationsEnabled())return
     val channel="reef_equipment"
@@ -228,8 +480,15 @@ internal fun checkReefAlerts(context:Context,store:SecureStore){
         val id=i.getString("id")
         if(!i.isNull("closed_at")||prefs.contains("sent"+id)||prefs.contains(id))continue
         val msg=i.getString("message")
-        manager.notify(id,501,Notification.Builder(context,channel).setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("AquaWiz · Check reef").setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
+        val critical=criticalReefAlert(i.optString("rule_name"),msg)
+        val icon=if(critical) R.drawable.ic_reef_critical else R.drawable.ic_reef_warning
+        val title=if(critical) "🔴 Reef Intelligence · Critical" else "🟡 Reef Intelligence · Warning"
+        manager.notify(id,501,Notification.Builder(context,channel)
+            .setGroup("app.aquawiznotifier.reef."+id)
+            .setSmallIcon(icon)
+            .setColor(if(critical) 0xffd32f2f.toInt() else 0xffffc107.toInt())
+            .setContentTitle(title).setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
+        TankLog.record(context,TankLog.reef(store),TankEvent("notice:"+id,"Alerts+Reef","Reef notification",if(critical)"Critical · Notification posted" else "Warning · Notification posted",msg,Instant.now()))
         prefs.edit().putBoolean("sent"+id,true).apply()
     }
 }

@@ -14,9 +14,9 @@ import java.time.ZoneId
 import kotlin.concurrent.thread
 
 class HomeDashboardView(context: Context, private val store: SecureStore) : ScrollView(context) {
-    private var reefCard: View? = null
+    private val reefCards = mutableListOf<View>()
     internal fun addReefCard(view: View) {
-        reefCard=view
+        reefCards.add(view)
         root.addView(view,full().apply { topMargin = dp(8) })
     }
 
@@ -112,7 +112,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) return
         // Keep the full original viewport for AquaWiz, regardless of the Apex card height.
-        val belowGraph = reefCard?.takeIf { it.visibility != GONE }?.let { it.measuredHeight + dp(8) } ?: 0
+        val belowGraph = reefCards.filter { it.visibility != GONE }.sumOf { it.measuredHeight + dp(8) }
         val nonChartHeight = root.measuredHeight - chart.measuredHeight - belowGraph
         val available = (measuredHeight - paddingTop - paddingBottom - nonChartHeight).coerceAtLeast(dp(175 + chart.extraHeightDp))
         if (chart.layoutParams.height != available) {

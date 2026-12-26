@@ -70,17 +70,17 @@ class HistoryAdapter(private val context: Context, private val store: SecureStor
         bindAction(holder.action, key, "measurement", deleted)
         val snapshot = m.trident
         val detail = snapshot?.let { it.summary() + "  •  " + AppDates.format(it.at) }.orEmpty()
-        holder.trident.text = detail
-        holder.trident.visibility = if (detail.isBlank()) View.GONE else View.VISIBLE
+        holder.trident.text = listOfNotNull(detail.takeIf{it.isNotBlank()},m.apexPh?.let{"Apex pH "+format(it)}).joinToString("\n")
+        holder.trident.visibility = if (holder.trident.text.isBlank()) View.GONE else View.VISIBLE
         strike(holder.trident,deleted)
         holder.note.text = note
         holder.note.visibility = if (note.isBlank()) View.GONE else View.VISIBLE
-        holder.date.text = AppDates.format(m.measuredAt)
+        holder.date.text = "AquaWiz  ·  "+java.time.format.DateTimeFormatter.ofPattern("h:mm a").withZone(java.time.ZoneId.systemDefault()).format(m.measuredAt)
         val values = listOf("%.2f".format(m.kh), format(m.ph), format(m.phOpenAir),
             m.deltaPh?.let { "%+.2f".format(it) } ?: "—", format(m.doseMl))
         holder.values.zip(values).forEach { (view, value) -> view.text = value }
         (holder.values + holder.date + holder.note).forEach { strike(it, deleted) }
-        row.setBackgroundColor(if (position % 2 == 0) AwUi.SURFACE else AwUi.ALTERNATE_ROW)
+        row.setBackgroundColor(AwUi.SURFACE)
         row.contentDescription = (if (deleted) "Deleted locally. " else "") + holder.date.text.toString() + ", KH " + values[0] +
             " dKH, pH " + values[1] + ", pH open air " + values[2] + ", delta pH " + values[3] + ", dose " + values[4] + " mL" +
             if (note.isBlank()) ". Tap to add a note" else ". Note: $note. Tap to edit note"
