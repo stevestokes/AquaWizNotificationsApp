@@ -169,6 +169,41 @@ internal data class SentiaSchedule(val selected: Boolean, val dailyMl: Double?, 
     }
 }
 internal data class SentiaDose(val date: LocalDate, val ml: Double)
+
+/** Daily maintenance is an annotation, never a replacement for Sentia's raw reading. */
+internal data class SentiaMaintenance(
+    val pumpId: String, val date: LocalDate, val supplement: String, val tank: String,
+    val excludedMl: Double, val refillMl: Double, val note: String, val updatedAt: Instant
+) {
+    init {
+        require(pumpId.isNotBlank() && excludedMl.isFinite() && excludedMl>=0 &&
+            refillMl.isFinite() && refillMl>=0)
+    }
+    fun actualMl(reported: Double?): Double? {
+        if(reported==null || !reported.isFinite() || reported<0) return null
+        // A fresh maintenance annotation can precede the vendor's next history update.
+        if(reported+0.000001<excludedMl) return null
+        return (reported-excludedMl).coerceAtLeast(0.0)
+    }
+    fun json()=JSONObject().put("pumpId",pumpId).put("date",date.toString())
+        .put("supplement",supplement).put("tank",tank).put("excludedMl",excludedMl)
+        .put("refillMl",refillMl).put("note",note).put("updatedAt",updatedAt.toString())
+    companion object {
+        fun read(j:JSONObject)=runCatching {
+            SentiaMaintenance(j.getString("pumpId"),LocalDate.parse(j.getString("date")),
+                j.getString("supplement"),j.getString("tank"),j.getDouble("excludedMl"),
+                j.getDouble("refillMl"),j.optString("note"),Instant.parse(j.getString("updatedAt")))
+        }.getOrNull()
+    }
+}
+internal fun correctedSentiaHistory(raw:List<SentiaDose>,maintenance:List<SentiaMaintenance>):List<SentiaDose> {
+    val byDay=maintenance.associateBy { it.date }
+    return raw.mapNotNull { row ->
+        val correction=byDay[row.date]
+        if(correction==null) row else correction.actualMl(row.ml)?.let { row.copy(ml=it) }
+    }
+}
+
 internal object SentiaData {
     fun inventory(r: JSONObject): List<SentiaDoser> {
         val aquariums = r.getJSONArray("data")
