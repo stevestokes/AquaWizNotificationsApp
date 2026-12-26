@@ -7,8 +7,13 @@ is needed. The dedicated Sentia screen groups pumps by aquarium, prioritizes war
 conditions, shows estimated reservoir fill and current schedules, and provides read-only
 schedule details and 7/30-day reported dosing history. Configured schedule windows
 are shown in the vendor's configured clock, not a predicted next-dose timestamp. Enable refill notifications if desired (Android notification permission
-must already be granted). The password is never persisted; the session is encrypted
-with Android Keystore. Disconnect clears the stored session; disabling pauses polls.
+must already be granted). The Sentia credentials and session are encrypted locally with Android Keystore-backed
+AES-GCM. The existing bearer is reused until Sentia rejects authentication. The app
+tries device-token recovery first, then decrypts the saved password for one automatic
+sign-in if necessary and retries the read. Network errors and rate limits do not trigger
+password login. Rejected credentials require manual reconnect; existing installations
+must connect once to enable password recovery. Disconnect removes the credentials and
+session; disabling pauses polls. Credentials are not sent to Supabase or included in backups.
 
 Status uses one read-only inventory GET per minute while the app is in the
 foreground; daily history is fetched every 15 minutes per configured pump.
