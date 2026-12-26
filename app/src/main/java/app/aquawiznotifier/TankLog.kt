@@ -51,6 +51,46 @@ internal fun reefEvents(report:JSONObject):List<TankEvent> {
     return result
 }
 
+/** Private app storage, scoped to the Sentia account; no vendor or cloud writes. */
+internal object SentiaMaintenanceStore {
+    private fun prefs(c:Context)=c.applicationContext.getSharedPreferences("sentia_maintenance",Context.MODE_PRIVATE)
+    private fun key(email:String)=java.security.MessageDigest.getInstance("SHA-256")
+        .digest(email.trim().lowercase(java.util.Locale.ROOT).toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+    @Synchronized fun read(c:Context,email:String):List<SentiaMaintenance> {
+        val raw=runCatching { org.json.JSONArray(prefs(c).getString(key(email),"[]")) }.getOrElse { org.json.JSONArray() }
+        return (0 until raw.length()).mapNotNull { i -> raw.optJSONObject(i)?.let(SentiaMaintenance::read) }
+    }
+    @Synchronized fun save(c:Context,email:String,pumpId:String,date:LocalDate,value:SentiaMaintenance?):Boolean {
+        val rows=read(c,email).filterNot { it.pumpId==pumpId && it.date==date }+listOfNotNull(value)
+        val json=org.json.JSONArray()
+        rows.forEach { json.put(it.json()) }
+        return prefs(c).edit().putString(key(email),json.toString()).commit()
+    }
+}
+
+internal fun sentiaMaintenanceEvents(raw:List<TankEvent>,maintenance:List<SentiaMaintenance>):List<TankEvent> {
+    val byKey=maintenance.associateBy { "dose:"+it.pumpId+":"+it.date }
+    val adjusted=raw.map { event ->
+        val m=byKey[event.key]
+        val reported=event.detail.removeSuffix(" mL").toDoubleOrNull()
+        if(m==null || m.excludedMl==0.0 || reported==null) event else {
+            val actual=m.actualMl(reported)
+            event.copy(detail=(actual?.let { "$it mL actual" } ?: "Awaiting sync")+
+                " · "+m.excludedMl+" mL excluded · "+reported+" mL reported")
+        }
+    }
+    return adjusted+maintenance.map { m ->
+        val detail=listOfNotNull(
+            m.refillMl.takeIf { it>0 }?.let { "Refilled $it mL" },
+            m.excludedMl.takeIf { it>0 }?.let { "Excluded $it mL (priming / calibration)" },
+            m.note.takeIf { it.isNotBlank() }).joinToString(" · ")
+        TankEvent("sentia-maintenance:"+m.pumpId+":"+m.date,"Manual+Dosing","Sentia maintenance · "+m.tank,
+            m.supplement+" · maintenance",detail,
+            at=m.updatedAt.takeIf { it.atZone(ZoneId.systemDefault()).toLocalDate()==m.date },day=m.date)
+    }
+}
+
 internal object TankLog {
     private val executor=Executors.newSingleThreadExecutor()
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -115,7 +155,8 @@ internal object TankLog {
             val data=runCatching{
                 val scopes=mutableListOf(local(store))
                 if(store.reefSession()!=null)scopes.add(reef(store))
-                store.sentiaSession()?.let{SentiaSession.read(it)}?.let{scopes.add(sentia(it.email))}
+                val sentiaAccount=SentiaSession.read(store.sentiaSession())?.email
+                sentiaAccount?.let { scopes.add(sentia(it)) }
                 val list=mutableListOf<TankEvent>()
                 db(app).rawQuery("SELECT k,kind,src,title,detail,stamp,day FROM events WHERE scope IN ("+scopes.joinToString(","){"?"}+")",scopes.toTypedArray()).use{cursor->
                     while(cursor.moveToNext()){
@@ -123,7 +164,8 @@ internal object TankLog {
                             cursor.getString(5).takeIf{it.isNotEmpty()}?.let{Instant.parse(it)},cursor.getString(6).takeIf{it.isNotEmpty()}?.let{LocalDate.parse(it)}))
                     }
                 }
-                list+journalEvents(JSONObject(app.book(store).getString("log","{}")?:"{}"))
+                val annotated=if(sentiaAccount!=null) sentiaMaintenanceEvents(list,SentiaMaintenanceStore.read(app,sentiaAccount)) else list
+                annotated+journalEvents(JSONObject(app.book(store).getString("log","{}")?:"{}"))
             }
             main.post{done(data.getOrDefault(emptyList()),data.isFailure)}
         }
