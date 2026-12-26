@@ -40,6 +40,17 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private var lastHistory = 0L
     private var dosers = emptyList<SentiaDoser>()
     private var history = emptyMap<String,List<SentiaDose>>()
+    private var maintenance = emptyList<SentiaMaintenance>()
+    private var maintenanceAccount: String? = null
+    private fun syncMaintenance(email:String?) {
+        if(email!=maintenanceAccount) {
+            maintenanceAccount=email
+            maintenance=if(email==null) emptyList() else SentiaMaintenanceStore.read(host,email)
+        }
+    }
+    private fun maintenanceFor(id:String,date:LocalDate)=maintenance.firstOrNull { it.pumpId==id && it.date==date }
+    private fun actualHistory(id:String)=correctedSentiaHistory(history[id].orEmpty(),maintenance.filter { it.pumpId==id })
+
     private var shown = false
     private var aquarium: String? = null
     private var alertsOnly = false
@@ -105,7 +116,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         }
         connect.setOnClickListener { signIn() }
         forget.setOnClickListener {
-            generation++; store.saveSentiaSession(null); setAuthPause(false)
+            generation++; store.saveSentiaSession(null); syncMaintenance(null); setAuthPause(false)
             dosers=emptyList(); history=emptyMap(); lastRead=0; lastHistory=0; nextPollAt=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; lastRender=null
             prefs.edit().remove("sentia_alerts").apply()
             handler.removeCallbacks(tick); state.text="Not connected"; render()
@@ -141,7 +152,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                                 state.text="Unable to save encrypted Sentia sign-in. Try again."
                                 render(); return@onSuccess
                             }
-                            setAuthPause(false); dosers=inventory; history=emptyMap()
+                            setAuthPause(false); syncMaintenance(s.email); dosers=inventory; history=emptyMap()
                             lastRead=System.currentTimeMillis(); lastHistory=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; nextPollAt=0; lastRender=null
                             state.text="Connected; read-only"
                             prefs.edit().remove("sentia_alerts").apply()
@@ -204,6 +215,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                     }
                 }
                 result.onSuccess { (inventory,records,historyFailed) ->
+                    syncMaintenance(session.email)
                     dosers=inventory; lastRead=System.currentTimeMillis()
                     if(getHistory) {
                         if(historyFailed) delay=300000L
@@ -276,10 +288,12 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     }
     private fun statusAge(d: SentiaDoser): Long? = d.lastStatus?.let { Duration.between(it,Instant.now()).toMinutes() }
     private fun notices(d: SentiaDoser): List<String> = listOfNotNull(d.warning,
-        SentiaData.variation(history[d.id].orEmpty(),LocalDate.now()),
+        SentiaData.variation(actualHistory(d.id),LocalDate.now()),
         statusAge(d)?.takeIf { it>10 }?.let { "Pump status is ${it}m old" })
     private fun render() {
-        val connected=store.sentiaSession()!=null
+        val session=SentiaSession.read(store.sentiaSession())
+        syncMaintenance(session?.email)
+        val connected=session!=null
         forget.isEnabled=store.hasSentiaConnection()
         if (!shown) return
         val allowed=enabled.isChecked && connected
@@ -293,7 +307,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         }
         refresh.isEnabled=allowed && !busy && !pausedForAuth && System.currentTimeMillis()>=nextPollAt
         val signature=listOf(allowed,connected,if(dosers.isEmpty() || !allowed || pausedForAuth) busy else false,pausedForAuth,
-            if(dosers.isEmpty() || !allowed || pausedForAuth) state.text.toString() else "",dosers.map { it.copy(lastStatus=null) },history,aquarium,alertsOnly,trendDays,trendRelative,LocalDate.now(),
+            if(dosers.isEmpty() || !allowed || pausedForAuth) state.text.toString() else "",dosers.map { it.copy(lastStatus=null) },history,maintenance,aquarium,alertsOnly,trendDays,trendRelative,LocalDate.now(),
             dosers.map { notices(it) }).toString()
         if(signature==lastRender) return
         lastRender=signature
@@ -383,7 +397,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             setOnClickListener { trendRelative=true; prefs.edit().putBoolean("trend_relative",true).apply(); render() }
         }))
         space(6)
-        addView(muted(if(trendRelative) "100% = each pump’s highest reported daily dose in this range." else "Reported daily volume in mL.",11f))
+        addView(muted(if(trendRelative) "100% = each pump’s highest adjusted daily dose in this range." else "Actual daily volume in mL; maintenance excluded.",11f))
         val today=LocalDate.now()
         val dates=(trendDays-1 downTo 0).map { today.minusDays(it.toLong()) }
         val ordered=pumps.sortedWith(compareBy({it.elementSymbol ?: it.displayName},{it.tank},{it.position ?: Int.MAX_VALUE}))
@@ -391,7 +405,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         val lines=ordered.map { d ->
             val name=d.elementSymbol ?: d.displayName
             val label=if((duplicateSymbols[name] ?: 0)>1) name+" "+(d.concentrationLabel ?: d.tank) else name
-            val byDate=history[d.id].orEmpty().associate { it.date to it.ml }
+            val byDate=actualHistory(d.id).associate { it.date to it.ml }
             SentiaTrendLine(d.id,label,trendColor(d),dates.map { byDate[it] })
         }
         if(lines.isEmpty() || lines.none { line -> line.values.any { it!=null } }) {
@@ -474,7 +488,8 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private fun pumpCard(d: SentiaDoser): View = panel().apply {
         val color=accent(d)
         val warnings=notices(d)
-        val today=history[d.id].orEmpty().firstOrNull { it.date==LocalDate.now() }?.ml
+        val today=actualHistory(d.id).firstOrNull { it.date==LocalDate.now() }?.ml
+        val adjustment=maintenanceFor(d.id,LocalDate.now())
         val padding=dp(10); setPadding(padding,padding,padding,padding)
         setOnClickListener { showDetail(d.id) }
         isFocusable=true
@@ -540,16 +555,92 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                     addView(metricCell("Days left",d.daysLeft?.let { "~"+fmt(it) } ?: "—",
                         if(d.warning!=null) AwUi.WARNING else AwUi.INK),LinearLayout.LayoutParams(0,-2,1f))
                     addView(metricCell("Daily mL",fmt(d.dailyMl)),LinearLayout.LayoutParams(0,-2,1f))
-                    addView(metricCell("Today mL",fmt(today)).apply {
-                        if(today==null) contentDescription="Today: no reported dosing record"
+                    addView(metricCell(if((adjustment?.excludedMl ?: 0.0)>0) "Actual mL" else "Today mL",fmt(today)).apply {
+                        if(today==null) contentDescription="Today: no confirmed dosing record"
                     },LinearLayout.LayoutParams(0,-2,1f))
                 })
+                if((adjustment?.excludedMl ?: 0.0)>0) {
+                    space(4)
+                    addView(muted(if(today==null) "Priming correction pending sync" else fmt(adjustment!!.excludedMl)+" mL maintenance excluded",11f))
+                }
             },LinearLayout.LayoutParams(0,-2,0.70f))
         },LinearLayout.LayoutParams(-1,-2))
     }
+    private fun editMaintenance(d:SentiaDoser,date:LocalDate) {
+        val email=SentiaSession.read(store.sentiaSession())?.email ?: return
+        val existing=maintenanceFor(d.id,date)
+        val raw=history[d.id].orEmpty().firstOrNull { it.date==date }?.ml
+        val form=LinearLayout(host).apply {
+            orientation=LinearLayout.VERTICAL
+            val pad=dp(20); setPadding(pad,dp(10),pad,dp(10))
+        }
+        form.addView(muted(date.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))+
+            " · Sentia reported "+(raw?.let { fmt(it)+" mL" } ?: "no record"),13f))
+        form.space(10)
+        form.addView(muted("Enter the total volume for this day that did not enter the aquarium. Include priming or calibration only if counted by Sentia.",13f))
+        fun volume(label:String,value:Double?):EditText {
+            form.space(10); form.addView(AwUi.label(host,label,13f,true))
+            return EditText(host).apply {
+                inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                hint="0"; setSingleLine(); contentDescription=label
+                if(value!=null && value>0) setText(java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString())
+                form.addView(this)
+            }
+        }
+        val excluded=volume("Non-tank volume (mL)",existing?.excludedMl)
+        val refill=volume("Refilled / prepared volume (mL)",existing?.refillMl)
+        form.space(10)
+        val note=EditText(host).apply {
+            hint="Reason or maintenance note"; setText(existing?.note.orEmpty())
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setLines(2); contentDescription="Maintenance note"; form.addView(this)
+        }
+        form.space(8)
+        form.addView(muted("Actual = Sentia reported − non-tank volume. Reservoir usage and pump settings are unchanged.",12f))
+        fun persist(value:SentiaMaintenance?):Boolean {
+            if(SentiaSession.read(store.sentiaSession())?.email!=email) {
+                Toast.makeText(host,"Sentia account changed. Reopen the pump.",Toast.LENGTH_LONG).show(); return false
+            }
+            if(!SentiaMaintenanceStore.save(host,email,d.id,date,value)) {
+                Toast.makeText(host,"Unable to save maintenance. Try again.",Toast.LENGTH_LONG).show(); return false
+            }
+            maintenance=SentiaMaintenanceStore.read(host,email)
+            lastRender=null; render(); TankLog.changed?.invoke()
+            return true
+        }
+        val builder=AlertDialog.Builder(host).setTitle(d.displayName+" · maintenance")
+            .setView(ScrollView(host).apply { addView(form) })
+            .setPositiveButton("Save",null).setNegativeButton("Cancel",null)
+        if(existing!=null) builder.setNeutralButton("Remove",null)
+        val dialog=builder.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            fun parse(input:EditText):Double? {
+                val str=input.text.toString().trim()
+                return (if(str.isEmpty()) 0.0 else str.replace(',','.').toDoubleOrNull())
+                    ?.takeIf { it.isFinite() && it>=0 } ?: run { input.error="Enter a valid non-negative volume"; null }
+            }
+            val nonTank=parse(excluded) ?: return@setOnClickListener
+            val filled=parse(refill) ?: return@setOnClickListener
+            val reason=note.text.toString().trim()
+            if(nonTank==0.0 && filled==0.0 && reason.isBlank()) {
+                note.error="Enter a volume or note"; return@setOnClickListener
+            }
+            val entry=SentiaMaintenance(d.id,date,d.supplement,d.tank,nonTank,filled,reason,Instant.now())
+            if(persist(entry)) { dialog.dismiss(); showDetail(d.id) }
+        }
+        if(existing!=null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            AlertDialog.Builder(host).setTitle("Remove maintenance entry?")
+                .setMessage("The original Sentia dose will be shown again.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
+                    if(persist(null)) { dialog.dismiss(); showDetail(d.id) }
+                }.show()
+        }
+    }
     private fun showDetail(id: String) {
         val d=dosers.firstOrNull { it.id==id } ?: return
-        val h=history[id].orEmpty()
+        val h=actualHistory(id)
+        lateinit var detailDialog: AlertDialog
+        fun edit(date:LocalDate) { detailDialog.dismiss(); editMaintenance(d,date) }
         val container=LinearLayout(host).apply { orientation=LinearLayout.VERTICAL; val p=dp(14);setPadding(p,p,p,p) }
         if(d.elementSymbol!=null) {
             container.addView(AwUi.label(host,d.elementSymbol!!,54f,true).apply { setTextColor(accent(d)) })
@@ -566,6 +657,25 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             space(8); addView(ReservoirMeter(host,d.reservoirFraction,if(d.warning!=null) AwUi.WARNING else accent(d)),LinearLayout.LayoutParams(-1,dp(12)))
             space(6); addView(muted("Configured capacity: "+fmt(d.capacityMl)+" mL · Low threshold: "+fmt(d.minimumMl)+" mL"))
             notices(d).forEach { space(6); addView(AwUi.label(host,it,12f,true).apply { setTextColor(AwUi.WARNING) }) }
+        })
+        addPanel(container,panel().apply {
+            val date=LocalDate.now()
+            val m=maintenanceFor(id,date)
+            val raw=history[id].orEmpty().firstOrNull { it.date==date }?.ml
+            val actual=h.firstOrNull { it.date==date }?.ml
+            addView(AwUi.label(host,"Today's dosing",17f,true)); space(8)
+            addView(metricRow(metric("Sentia reported",fmt(raw)+" mL"),metric("Actual to tank",fmt(actual)+" mL")))
+            if(m!=null) {
+                space(8)
+                addView(muted(listOfNotNull(m.excludedMl.takeIf { it>0 }?.let { fmt(it)+" mL excluded" },
+                    m.refillMl.takeIf { it>0 }?.let { fmt(it)+" mL refill" },
+                    m.note.takeIf { it.isNotBlank() }).joinToString(" · "),13f))
+                if(raw==null || actual==null) { space(4); addView(muted("Awaiting Sentia history sync.")) }
+            }
+            space(10)
+            addView(AwUi.button(host,if(m==null) "Log maintenance / adjust dose" else "Edit maintenance / correction",true).apply {
+                setOnClickListener { edit(date) }
+            })
         })
         addPanel(container,panel().apply {
             addView(AwUi.label(host,"Schedules",17f,true))
@@ -597,11 +707,15 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                     rangeBody.addView(metricRow(muted(dates.first().format(DateTimeFormatter.ofPattern("MMM d"))),muted("Today").apply { gravity=Gravity.END }))
                     rangeBody.space(6)
                 }
-                rangeBody.addView(muted("Missing days are not zero. Today's record may be incomplete."))
+                rangeBody.addView(muted("Adjusted totals. Tap a date to log maintenance. Missing days are not zero."))
                 dates.asReversed().forEach { date ->
                     rangeBody.space(8)
-                    rangeBody.addView(metricRow(muted(date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))),
-                        AwUi.label(host,byDate[date]?.let { fmt(it)+" mL" } ?: "No record",13f,true).apply { gravity=Gravity.END }))
+                    val m=maintenanceFor(id,date)
+                    rangeBody.addView(metricRow(muted(date.format(DateTimeFormatter.ofPattern("EEE, MMM d"))+
+                        if(m!=null) " · adjusted" else ""),
+                        AwUi.label(host,(byDate[date]?.let { fmt(it)+" mL" } ?: "No record")+"  ›",13f,true).apply { gravity=Gravity.END }).apply {
+                            setOnClickListener { edit(date) }; isFocusable=true
+                        })
                 }
             }
             val week=AwUi.button(host,"7 days",true)
@@ -611,7 +725,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             addView(metricRow(week,month))
             space(10); addView(rangeBody); range(7)
         })
-        AlertDialog.Builder(host).apply { if(d.elementSymbol==null) setTitle(d.supplement) }
+        detailDialog=AlertDialog.Builder(host).apply { if(d.elementSymbol==null) setTitle(d.supplement) }
             .setView(ScrollView(host).apply { addView(container) }).setPositiveButton("Done",null).show()
     }
 }
