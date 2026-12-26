@@ -5,6 +5,20 @@ import org.junit.Test
 import java.time.LocalDate
 class SentiaTest {
     private val sample = JSONObject("""{"result":true,"data":[{"name":"Test tank","Devices":[{"id":123,"alert_reservoir_low":true,"DeviceDosing":{"status":1,"Supplement":{"name":"Example"},"reservoir_ml":100,"supplied_ml":80,"active_schedule_idx":2,"Schedules":[{"daily_dose":1},{"daily_dose":10,"day_interval":1,"day_of_week":"[false,false,false,false,false,false,false]"}]}},{"id":456,"DeviceDosing":{"Supplement":null}}]}]}""")
+    @Test fun symbolsUseChemicalCasing() {
+        val expected = mapOf("Cobalt" to "Co","Iron" to "Fe","Manganese" to "Mn",
+            "Nickel" to "Ni","Selenium" to "Se","Zinc" to "Zn","Chromium" to "Cr","Vanadium" to "V")
+        expected.forEach { (name,symbol) -> assertEquals(symbol,ReefElementSymbols.resolve(name,null)) }
+        assertEquals("Fe",ReefElementSymbols.resolve("Custom iron solution","FE"))
+        assertEquals("Fe",ReefElementSymbols.resolve("Iron","IR"))
+        assertNull(ReefElementSymbols.resolve("Mixed supplement",null))
+        assertNull(ReefElementSymbols.resolve("Mixed supplement","XX"))
+        val payload=JSONObject(sample.toString())
+        val supplement=payload.getJSONArray("data").getJSONObject(0).getJSONArray("Devices")
+            .getJSONObject(0).getJSONObject("DeviceDosing").getJSONObject("Supplement")
+        supplement.put("name","Custom solution").put("symbol","MN")
+        assertEquals("Mn",SentiaData.inventory(payload).single().elementSymbol)
+    }
     @Test fun inventory() {
         val d=SentiaData.inventory(sample).single()
         assertEquals(20.0,d.remainingMl!!,0.001)
