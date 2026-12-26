@@ -1,9 +1,12 @@
 # Sentia read-only integration
 
 ## Android
-Config → Optional integrations → Connect Sentia account. Sign in with the same
-account used in the Sentia app. No Apex or Supabase connection is needed for the
-Home card. Enable refill notifications if desired (Android notification permission
+Open the Sentia tab or use Config → Optional integrations → Connect Sentia account.
+Sign in with the same account used in the Sentia app. No Apex or Supabase connection
+is needed. The dedicated Sentia screen groups pumps by aquarium, prioritizes warning
+conditions, shows estimated reservoir fill and current schedules, and provides read-only
+schedule details and 7/30-day reported dosing history. Configured schedule windows
+are shown in the vendor's configured clock, not a predicted next-dose timestamp. Enable refill notifications if desired (Android notification permission
 must already be granted). The password is never persisted; the session is encrypted
 with Android Keystore. Disconnect clears the stored session; disabling pauses polls.
 
