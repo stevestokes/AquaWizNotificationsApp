@@ -113,8 +113,8 @@ internal fun reefSignals(report:JSONObject, log:JSONObject, history:List<Measure
 }
 
 private fun Context.reefOn()=getSharedPreferences("reef_options",0).let{it.getBoolean("apex",false)&&it.getBoolean("supabase",false)}
-private fun SecureStore.deviceKey()=selectedDevice()?:session()?.devices?.firstOrNull().orEmpty()
-private fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_"+store.deviceKey()+"_"+JSONObject(store.reefSession()?:"{}").optString("ref"),0)
+internal fun SecureStore.deviceKey()=selectedDevice()?:session()?.devices?.firstOrNull().orEmpty()
+internal fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_"+store.deviceKey()+"_"+JSONObject(store.reefSession()?:"{}").optString("ref"),0)
 internal class ReefInsights(private val host:Activity,private val store:SecureStore):ScrollView(host){
     private val body=LinearLayout(host).apply {
         orientation=LinearLayout.VERTICAL
@@ -243,6 +243,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
             setOnClickListener {
                 AlertDialog.Builder(host).setTitle("Alert feedback").setItems(arrayOf("Confirmed","Dismissed","Clear feedback")){_,which->
                     prefs.edit().putString(id,listOf("Confirmed","Dismissed",null)[which]).apply()
+                    TankLog.record(host,TankLog.reef(store),TankEvent("feedback:"+id+":"+Instant.now(),"Alerts+Reef+Manual","Alert feedback",listOf("Confirmed","Dismissed","Feedback cleared")[which],i.optString("message"),Instant.now()))
                     render()
                 }.show()
             }
@@ -414,11 +415,17 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
                 if(ticket!=version||host.isDestroyed)return@runOnUiThread
                 if(!host.reefOn()||prefs!=host.book(store)){loading=false;return@runOnUiThread}
                 loading=false;error=result.isFailure;lastFetch=System.currentTimeMillis()
-                result.onSuccess{cache=it}
+                result.onSuccess{
+                    cache=it
+                    TankLog.report(host,TankLog.reef(store),it.report)
+                    val review=it.cards.firstOrNull{card->card.first.startsWith("Daily review")}
+                    if(review!=null) TankLog.record(host,TankLog.reef(store),TankEvent("review:"+today(),"Reef","Reef Intelligence","Daily review",review.second,day=today()))
+                }
                 render()
             }
         }
     }
+    internal fun journalFromHistory(){ entry(JSONObject(host.book(store).getString("log","{}")?:"{}")) }
     private fun entry(log:JSONObject){
         val form=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;val p=dp(14);setPadding(p,p,p,p)}
         val inputs=listOf("Date","NO3","PO4","Alk","Ca","Mg","Supply","Note").associateWith{k->
@@ -444,6 +451,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
             }
             log.put(d.toString(),row)
             host.book(store).edit().putString("log",log.toString()).apply()
+            TankLog.changed?.invoke()
             dialog.dismiss();refresh(true)
         }
     }
@@ -462,6 +470,7 @@ internal fun checkReefAlerts(context:Context,store:SecureStore){
     val prefs=context.book(store)
     val report=ReefReader.withReader(store){api,token->api.report(token)}
     if(!context.reefOn()||prefs!=context.book(store))return
+    TankLog.report(context,TankLog.reef(store),report)
     val manager=context.getSystemService(NotificationManager::class.java)?:return
     if(!manager.areNotificationsEnabled())return
     val channel="reef_equipment"
@@ -479,6 +488,7 @@ internal fun checkReefAlerts(context:Context,store:SecureStore){
             .setSmallIcon(icon)
             .setColor(if(critical) 0xffd32f2f.toInt() else 0xffffc107.toInt())
             .setContentTitle(title).setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
+        TankLog.record(context,TankLog.reef(store),TankEvent("notice:"+id,"Alerts+Reef","Reef notification",if(critical)"Critical · Notification posted" else "Warning · Notification posted",msg,Instant.now()))
         prefs.edit().putBoolean("sent"+id,true).apply()
     }
 }

@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var connectionState: TextView
     private lateinit var connectionDetails: TextView
     private lateinit var historyAdapter: HistoryAdapter
+    private lateinit var timeline: TankTimeline
     private var connecting = false
     private var webLoginOpen = false
 
@@ -115,6 +116,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (checkAppearance()) return
         observing = true
+        TankLog.changed={if(observing && currentSection=="history")updateHistory()}
         store.observeChanges(changes,true)
         if (::reef.isInitialized) reef.resume()
         if (::sentia.isInitialized) sentia.resume()
@@ -132,6 +134,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        TankLog.changed=null
         observing = false
         store.observeChanges(changes,false)
         uiHandler.removeCallbacks(clockTick)
@@ -347,22 +350,25 @@ class MainActivity : Activity() {
 
     private fun buildHistorySection(): View {
         val root = verticalRoot().apply { setBackgroundColor(AwUi.BACKGROUND) }
-        root.addView(AwUi.label(this, "History", 24f, true), full())
+        
         historySummary = AwUi.label(this, "", 12f).apply { setTextColor(AwUi.MUTED) }
-        root.addView(historySummary, full().apply { bottomMargin = dp(12) })
+        
         historyAdapter = HistoryAdapter(this, store) {
             updateHistory()
             homeSection.refreshFromLocal()
         }
+        timeline=TankTimeline(this,store,historySummary,historyAdapter)
+        root.addView(timeline.toolbar(),full())
+        root.addView(historySummary,full().apply{bottomMargin=dp(10)})
+        root.addView(timeline.controls(),full())
         historyList = ListView(this).apply {
-            adapter = historyAdapter; dividerHeight = 0; selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            adapter = timeline; divider=android.graphics.drawable.ColorDrawable(AwUi.BORDER); dividerHeight = dp(1); selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             background = AwUi.surface(this@MainActivity, radius = 14, border = false); clipToOutline = true
             setOnItemClickListener { _, _, position, _ ->
-                val (serial, measurement) = historyAdapter.measurementAt(position) ?: return@setOnItemClickListener
-                MeasurementNoteDialog(this@MainActivity, serial, measurement, store, ::updateHistory).show()
+                timeline.open(position,::updateHistory)
             }
         }
-        val empty = AwUi.label(this, "No measurements or calibrations stored yet.", 15f).apply { setPadding(0, dp(24), 0, 0) }
+        val empty = AwUi.label(this, "No events here yet. Try another filter or log an event.", 15f).apply { setPadding(0, dp(24), 0, 0) }
         root.addView(empty)
         historyList.emptyView = empty
         historyShimmer = ShimmerLayout(this, 16).apply { orientation = LinearLayout.VERTICAL }
@@ -754,17 +760,9 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun logWaterTest()=insights.journalFromHistory()
     private fun updateHistory() {
-        if (::historyAdapter.isInitialized) {
-            val readings = store.measurementHistory()
-            historyAdapter.submit(readings)
-            val events = store.calibrationEvents()
-            val deleted = store.deletedHistoryRecords()
-            val deletedCount = readings.count { (serial, m) -> store.measurementHistoryKey(serial, m) in deleted } +
-                events.count { store.calibrationHistoryKey(it) in deleted }
-            historySummary.text = readings.size.toString() + " readings · " + events.size + " calibrations" +
-                (if (deletedCount > 0) " · $deletedCount deleted" else "") + " · Newest first"
-        }
+        if (::timeline.isInitialized) timeline.refresh()
     }
 
     private fun requestNotifications() {

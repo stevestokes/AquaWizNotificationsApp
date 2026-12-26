@@ -211,7 +211,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                         lastHistory=lastRead
                     }
                     state.text=if(historyFailed) "Connected · some history unavailable" else "Connected; read-only"
-                    dispatchAlerts(inventory)
+                    val warnings=inventory.associate{d->d.id to notices(d).map{if(it.startsWith("Pump status is "))"Pump status is stale" else it}}
+                    TankLog.pumps(host,session.email,inventory,records,warnings)
+                    dispatchAlerts(inventory,session.email)
                 }.onFailure {
                     state.text=message(it)
                     if (it is SentiaError && (it.authRejected || (it.code==403 && reader.session.expiredAt()))) setAuthPause(true)
@@ -222,7 +224,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             }
         }
     }
-    private fun dispatchAlerts(inventory: List<SentiaDoser>) {
+    private fun dispatchAlerts(inventory: List<SentiaDoser>,email:String) {
         if(!foreground || !notify.isChecked || (Build.VERSION.SDK_INT >= 33 &&
             host.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)) return
         val manager=host.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -239,6 +241,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                 .setContentTitle("Sentia · "+d.supplement)
                 .setContentText(warning+" · "+fmt(d.remainingMl)+" mL estimated left")
                 .setAutoCancel(true).build())
+            TankLog.record(host,TankLog.sentia(email),TankEvent("sentia-notice:"+d.id+":"+Instant.now(),"Dosing+Alerts","Sentia notification",d.tank+" · "+d.supplement,warning+" · "+fmt(d.remainingMl)+" mL estimated left",Instant.now()))
         }
         prefs.edit().putStringSet("sentia_alerts",current).apply()
     }
