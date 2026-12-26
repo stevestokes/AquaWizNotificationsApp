@@ -73,8 +73,25 @@ class SecureStore(context: Context) {
     }
 
     internal fun sentiaSession(): String? = prefs.getString("sentia_session",null)?.let(::decrypt)
+    internal fun hasSentiaConnection(): Boolean = prefs.contains("sentia_session") || prefs.contains("sentia_credentials")
+    internal fun sentiaCredentials(): String? = prefs.getString("sentia_credentials",null)?.let(::decrypt)
+
+    // Both values are encrypted with the Android Keystore-backed AES/GCM key before persistence.
+    internal fun saveSentiaConnection(session: String,credentials: String) = synchronized(prefs) {
+        val sessionBlob=encrypt(session)
+        val credentialsBlob=encrypt(credentials)
+        check(prefs.edit().putString("sentia_session",sessionBlob)
+            .putString("sentia_credentials",credentialsBlob).commit()) { "Unable to save Sentia connection." }
+    }
+    internal fun replaceSentiaSession(expected: String,value: String): Boolean = synchronized(prefs) {
+        if(sentiaSession()!=expected) false else {
+            prefs.edit().putString("sentia_session",encrypt(value)).apply()
+            true
+        }
+    }
     internal fun saveSentiaSession(value: String?) = synchronized(prefs) {
-        prefs.edit().putString("sentia_session",value?.let(::encrypt)).apply()
+        if(value==null) prefs.edit().remove("sentia_session").remove("sentia_credentials").apply()
+        else prefs.edit().putString("sentia_session",encrypt(value)).apply()
     }
 
     internal fun reefSession(): String? = prefs.getString("reef_session",null)?.let(::decrypt)
