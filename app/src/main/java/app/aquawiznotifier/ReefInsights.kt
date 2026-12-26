@@ -448,6 +448,15 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
         }
     }
 }
+internal fun criticalReefAlert(rule:String,message:String):Boolean = when {
+    rule=="reactor_high_plateau" || rule=="telemetry" -> true
+    rule.startsWith("power_deviation.") -> message.startsWith("ReturnW ·") ||
+        message.startsWith("Frag-returnW ·") || message.startsWith("CA-CO2W ·")
+    rule.isEmpty() -> message.startsWith("Reactor pH sustained high") ||
+        message.startsWith("Apex feed missing")
+    else -> false
+}
+
 internal fun checkReefAlerts(context:Context,store:SecureStore){
     if(!context.reefOn()||store.reefSession()==null)return
     val prefs=context.book(store)
@@ -462,8 +471,14 @@ internal fun checkReefAlerts(context:Context,store:SecureStore){
         val id=i.getString("id")
         if(!i.isNull("closed_at")||prefs.contains("sent"+id)||prefs.contains(id))continue
         val msg=i.getString("message")
-        manager.notify(id,501,Notification.Builder(context,channel).setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("AquaWiz · Check reef").setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
+        val critical=criticalReefAlert(i.optString("rule_name"),msg)
+        val icon=if(critical) R.drawable.ic_reef_critical else R.drawable.ic_reef_warning
+        val title=if(critical) "🔴 Reef Intelligence · Critical" else "🟡 Reef Intelligence · Warning"
+        manager.notify(id,501,Notification.Builder(context,channel)
+            .setGroup("app.aquawiznotifier.reef."+id)
+            .setSmallIcon(icon)
+            .setColor(if(critical) 0xffd32f2f.toInt() else 0xffffc107.toInt())
+            .setContentTitle(title).setContentText(msg).setStyle(Notification.BigTextStyle().bigText(msg)).setAutoCancel(true).build())
         prefs.edit().putBoolean("sent"+id,true).apply()
     }
 }
