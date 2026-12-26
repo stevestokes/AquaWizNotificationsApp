@@ -239,7 +239,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private fun accent(d: SentiaDoser): Int {
         val palette=intArrayOf(0xFF2479D8.toInt(),0xFF008C9A.toInt(),0xFF8D62C9.toInt(),
             0xFFB56B24.toInt(),0xFF388D67.toInt(),0xFFD65A83.toInt(),0xFF6B88B2.toInt())
-        return palette[Math.floorMod(d.supplement.lowercase(Locale.ROOT).hashCode(),palette.size)]
+        return palette[Math.floorMod(d.displayName.lowercase(Locale.ROOT).hashCode(),palette.size)]
     }
     private fun statusAge(d: SentiaDoser): Long? = d.lastStatus?.let { Duration.between(it,Instant.now()).toMinutes() }
     private fun notices(d: SentiaDoser): List<String> = listOfNotNull(d.warning,
@@ -344,7 +344,10 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                         maxLines=1
                         setAutoSizeTextTypeUniformWithConfiguration(24,54,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                     },LinearLayout.LayoutParams(-1,dp(64)))
-                    addView(AwUi.label(host,d.supplement,13f,true).apply { gravity=Gravity.CENTER })
+                    addView(AwUi.label(host,d.displayName,13f,true).apply { gravity=Gravity.CENTER })
+                    d.concentrationLabel?.let { concentration ->
+                        addView(muted(concentration,11f).apply { gravity=Gravity.CENTER; contentDescription="$concentration concentration" })
+                    }
                 } else {
                     addView(AwUi.label(host,d.supplement,16f,true).apply { gravity=Gravity.CENTER })
                 }
@@ -405,7 +408,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         if(d.elementSymbol!=null) {
             container.addView(AwUi.label(host,d.elementSymbol!!,54f,true).apply { setTextColor(accent(d)) })
             container.space(3)
-            container.addView(AwUi.label(host,d.supplement,17f,true)); container.space(6)
+            container.addView(AwUi.label(host,d.displayName,17f,true))
+            d.concentrationLabel?.let { container.space(3); container.addView(muted("$it concentration",13f)) }
+            container.space(6)
         }
         container.addView(muted(d.tank+" · Read-only"))
         container.space(8)
