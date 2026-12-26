@@ -35,7 +35,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private var foreground = false
     private var busy = false
     private var generation = 0
-    private var pausedForAuth = false
+    private var pausedForAuth = prefs.getBoolean("auth_paused",false)
     private var lastRead = 0L
     private var lastHistory = 0L
     private var dosers = emptyList<SentiaDoser>()
@@ -92,21 +92,25 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private val connect = AwUi.button(host,"Connect Sentia account",true)
     private val forget = AwUi.button(host,"Disconnect Sentia")
     private val tick = Runnable { poll() }
+    private fun setAuthPause(value: Boolean) {
+        pausedForAuth=value
+        prefs.edit().putBoolean("auth_paused",value).apply()
+    }
     fun configure(parent: LinearLayout) {
         parent.addView(enabled); parent.addView(notify); parent.addView(state); parent.addView(connect); parent.addView(forget)
         enabled.setOnCheckedChangeListener { _, on ->
             prefs.edit().putBoolean("enabled",on).apply()
-            generation++; pausedForAuth=false; lastRead=0; lastHistory=0; nextPollAt=0; lastRender=null
+            generation++; setAuthPause(false); lastRead=0; lastHistory=0; nextPollAt=0; lastRender=null
             handler.removeCallbacks(tick); render(); poll()
         }
         connect.setOnClickListener { signIn() }
         forget.setOnClickListener {
-            generation++; store.saveSentiaSession(null); pausedForAuth=false
+            generation++; store.saveSentiaSession(null); setAuthPause(false)
             dosers=emptyList(); history=emptyMap(); lastRead=0; lastHistory=0; nextPollAt=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; lastRender=null
             prefs.edit().remove("sentia_alerts").apply()
             handler.removeCallbacks(tick); state.text="Not connected"; render()
         }
-        state.text = if (store.sentiaSession()!=null) "Connected; read-only" else "Not connected"
+        state.text = if(pausedForAuth) "Sentia sign-in required." else if (store.sentiaSession()!=null) "Connected; read-only" else "Not connected"
         render()
     }
     private fun field(hintText: String, type: Int) = EditText(host).apply {
@@ -114,23 +118,30 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     }
     private fun signIn() {
         if (busy) return
-        val email=field("Sentia email",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val email=field("Sentia email",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply {
+            setText(SentiaSession.read(store.sentiaSession())?.email.orEmpty())
+        }
         val password=field("Sentia password",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val fields=LinearLayout(host).apply { orientation=LinearLayout.VERTICAL; addView(email); addView(password) }
         AlertDialog.Builder(host).setTitle("Connect Sentia (read-only)").setView(fields)
-            .setMessage("Your password is used only for sign-in. No pump settings are changed.")
+            .setMessage("Sign-in is saved encrypted on this device to recover an expired session. Disconnect to remove it. No pump settings are changed.")
             .setNegativeButton("Cancel",null).setPositiveButton("Connect") { _, _ ->
                 val account=email.text.toString().trim(); val pass=password.text.toString()
                 password.text.clear()
                 if (account.isBlank() || pass.isBlank()) { state.text="Enter email and password."; render(); return@setPositiveButton }
+                val savedCredentials=SentiaCredentials.create(account,pass)
                 val g=++generation; busy=true; handler.removeCallbacks(tick); connect.isEnabled=false; state.text="Connecting…"; render()
                 thread {
-                    val result=runCatching { val s=cloud.login(account,pass); s to cloud.inventory(s) }
+                    val result=runCatching { val s=cloud.login(savedCredentials); s to cloud.inventory(s) }
                     handler.post {
                         busy=false; connect.isEnabled=true
                         if (g!=generation || host.isDestroyed) { if(!host.isDestroyed) schedule(); return@post }
                         result.onSuccess { (s,inventory) ->
-                            store.saveSentiaSession(s.json()); pausedForAuth=false; dosers=inventory; history=emptyMap()
+                            if(runCatching { store.saveSentiaConnection(s.json(),savedCredentials.json()) }.isFailure) {
+                                state.text="Unable to save encrypted Sentia sign-in. Try again."
+                                render(); return@onSuccess
+                            }
+                            setAuthPause(false); dosers=inventory; history=emptyMap()
                             lastRead=System.currentTimeMillis(); lastHistory=0; aquarium=null; alertsOnly=false; trendHidden.clear(); trendSelectedDate=null; nextPollAt=0; lastRender=null
                             state.text="Connected; read-only"
                             prefs.edit().remove("sentia_alerts").apply()
@@ -157,21 +168,25 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         handler.removeCallbacks(tick)
         if (!foreground || !enabled.isChecked || pausedForAuth || busy) return
         if (System.currentTimeMillis()<nextPollAt) { schedule(0); return }
-        val session=SentiaSession.read(store.sentiaSession()) ?: return
+        val rawSession=store.sentiaSession() ?: return
+        val session=SentiaSession.read(rawSession) ?: return
+        val reader=SentiaReadSession(cloud,session) {
+            if(store.sentiaSession()==rawSession) SentiaCredentials.read(store.sentiaCredentials()) else null
+        }
         val g=generation; busy=true; render()
         val getHistory=System.currentTimeMillis()-lastHistory>=900000L
         thread {
-            var current=session
             val result=runCatching {
-                val inventory=try { cloud.inventory(current) } catch(e: SentiaError) {
-                    if(e.code!=401 && e.code!=403) throw e
-                    current=cloud.refresh(current); cloud.inventory(current)
-                }
+                val inventory=reader.read { cloud.inventory(it) }
                 val records=mutableMapOf<String,List<SentiaDose>>()
                 var historyFailed=false
                 if(getHistory) for(d in inventory) {
-                    try { records[d.id]=cloud.history(current,d.id) }
-                    catch(e: Exception) { historyFailed=true; if(e is SentiaError && e.code==429) break }
+                    try { records[d.id]=reader.read { cloud.history(it,d.id) } }
+                    catch(e: Exception) {
+                        if(e is SentiaError && (e.authRejected || (e.code==403 && reader.session.expiredAt()))) throw e
+                        historyFailed=true
+                        if(e is SentiaError && e.code==429) break
+                    }
                 }
                 Triple(inventory,records,historyFailed)
             }
@@ -179,8 +194,16 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                 busy=false
                 if(g!=generation || host.isDestroyed) { if(!host.isDestroyed) schedule(); return@post }
                 var delay=60000L
+                // Do not resurrect a connection that was removed or replaced during the request.
+                if(store.sentiaSession()!=rawSession) { render(); schedule(); return@post }
+                if(reader.session!=session) {
+                    val persisted=runCatching { store.replaceSentiaSession(rawSession,reader.session.json()) }
+                    if(persisted.getOrDefault(false)!=true) {
+                        state.text="Unable to save updated Sentia session."
+                        render(); schedule(300000L); return@post
+                    }
+                }
                 result.onSuccess { (inventory,records,historyFailed) ->
-                    if(current!=session) store.saveSentiaSession(current.json())
                     dosers=inventory; lastRead=System.currentTimeMillis()
                     if(getHistory) {
                         if(historyFailed) delay=300000L
@@ -191,8 +214,8 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                     dispatchAlerts(inventory)
                 }.onFailure {
                     state.text=message(it)
-                    if (it is SentiaError && it.code in listOf(401,403)) pausedForAuth=true
-                    if (it is SentiaError && it.code==429) delay=300000L
+                    if (it is SentiaError && (it.authRejected || (it.code==403 && reader.session.expiredAt()))) setAuthPause(true)
+                    if (reader.recoveryAttempted || (it is SentiaError && it.code in listOf(403,429))) delay=300000L
                 }
                 nextPollAt=if(delay>60000L) System.currentTimeMillis()+delay else 0L
                 render(); schedule(delay)
@@ -254,7 +277,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         statusAge(d)?.takeIf { it>10 }?.let { "Pump status is ${it}m old" })
     private fun render() {
         val connected=store.sentiaSession()!=null
-        forget.isEnabled=connected
+        forget.isEnabled=store.hasSentiaConnection()
         if (!shown) return
         val allowed=enabled.isChecked && connected
         val age=if(lastRead==0L) null else (System.currentTimeMillis()-lastRead).coerceAtLeast(0L)/60000
@@ -278,7 +301,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                 addView(AwUi.label(host,when { pausedForAuth -> "Sign in again"; connected -> "Monitoring is paused"; else -> "Connect your dosers" },20f,true))
                 space()
                 addView(muted(if(connected && !pausedForAuth) "Resume monitoring to see your pumps and their dosing history." else
-                    "Use your Sentia account to view reservoirs, schedules and recorded doses. Pump settings stay in the Sentia app.",14f))
+                    "Connect once to save your encrypted sign-in locally and recover expired sessions automatically. Pump settings stay in Sentia.",14f))
                 space(14)
                 addView(AwUi.button(host,if(connected && !pausedForAuth) "Resume monitoring" else "Connect Sentia",true).apply {
                     isEnabled=!busy
