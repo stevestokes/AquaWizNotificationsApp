@@ -8,6 +8,10 @@ class SentiaTest {
     @Test fun inventory() {
         val d=SentiaData.inventory(sample).single()
         assertEquals(20.0,d.remainingMl!!,0.001)
+        assertEquals(.2,d.reservoirFraction!!,0.001)
+        assertEquals(2,d.schedules.size)
+        assertFalse(d.schedules[0].selected)
+        assertTrue(d.schedules[1].selected)
         assertEquals(10.0,d.dailyMl!!,0.001)
         assertEquals(2.0,d.daysLeft!!,0.001)
         assertTrue(d.warning!!.contains("low"))
@@ -39,5 +43,11 @@ class SentiaTest {
         assertEquals(3,routes.size)
         assertThrows(IllegalArgumentException::class.java) { cloud.history(s,"../modify") }
         assertThrows(IllegalArgumentException::class.java) { SentiaHttps.call("devices/123",null,JSONObject()) }
+    }
+    @Test fun scheduleWindowUsesMinutes() {
+        val s=SentiaSchedule(true,10.0,2.5,4,660,1260,1,listOf(false,false,false,false,false,false,false))
+        assertEquals("Every day",s.recurrence())
+        assertEquals(java.time.LocalTime.of(11,0).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))+" – "+java.time.LocalTime.of(21,0).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a")),s.window())
+        assertNull(s.copy(startMinute=1441).window())
     }
 }
