@@ -88,6 +88,88 @@ class SentiaTest {
         assertThrows(IllegalArgumentException::class.java) { cloud.history(s,"../modify") }
         assertThrows(IllegalArgumentException::class.java) { SentiaHttps.call("devices/123",null,JSONObject()) }
     }
+    @Test fun validBearerDoesNotLoadCredentials() {
+        val cloud=SentiaCloud(SentiaTransport { route,token,body ->
+            assertEquals("aquariums?full",route); assertEquals("old",token); assertNull(body); sample
+        })
+        val reader=SentiaReadSession(cloud,SentiaSession("test@example.org","old","device")) {
+            error("Credentials must not be decrypted for valid bearer")
+        }
+        assertEquals(1,reader.read { cloud.inventory(it) }.size)
+        assertFalse(reader.recoveryAttempted)
+    }
+    @Test fun refreshBeforePasswordAndRetryWithNewBearer() {
+        val calls=mutableListOf<String>()
+        val saved=SentiaCredentials.create("test@example.org","fake")
+        var loaded=0
+        val cloud=SentiaCloud(SentiaTransport { route,token,body ->
+            calls.add(route)
+            when(route) {
+                "mobile/authenticate" -> throw SentiaError("Rejected",401)
+                "mobile/login" -> {
+                    assertEquals(saved.identifier,body!!.getString("identifier"))
+                    assertEquals(saved.password,body.getString("password"))
+                    JSONObject("""{"data":{"token":"new","device_token":"next"}}""")
+                }
+                "aquariums?full" -> if(token=="old") throw SentiaError("Expired",401) else sample
+                "devices/123/doses_history" -> {
+                    assertEquals("new",token)
+                    JSONObject("""{"data":[{"day":"2026-12-24","total_doses_ml":10.5}]}""")
+                }
+                else -> error("Unexpected route")
+            }
+        })
+        val reader=SentiaReadSession(cloud,SentiaSession(saved.email,"old","device")) { loaded++; saved }
+        assertEquals(1,reader.read { cloud.inventory(it) }.size)
+        assertEquals("new",reader.session.token)
+        assertEquals(10.5,reader.read { cloud.history(it,"123") }.single().ml,0.001)
+        assertEquals(1,loaded)
+        assertEquals(listOf("aquariums?full","mobile/authenticate","mobile/login","aquariums?full","devices/123/doses_history"),calls)
+        assertEquals(saved.identifier,SentiaCredentials.read(saved.json())!!.identifier)
+        assertFalse(saved.toString().contains(saved.password))
+        assertFalse(reader.session.toString().contains("new"))
+    }
+    @Test fun deviceTokenRecoveryDoesNotLoadPassword() {
+        val calls=mutableListOf<String>()
+        val cloud=SentiaCloud(SentiaTransport { route,token,_ ->
+            calls.add(route)
+            if(route=="mobile/authenticate") JSONObject("""{"data":{"token":"new"}}""")
+            else if(token=="old") throw SentiaError("Expired",401) else sample
+        })
+        val reader=SentiaReadSession(cloud,SentiaSession("test@example.org","old","device")) {
+            error("Password not needed")
+        }
+        assertEquals(1,reader.read { cloud.inventory(it) }.size)
+        assertEquals("new",reader.session.token)
+        assertEquals(listOf("aquariums?full","mobile/authenticate","aquariums?full"),calls)
+    }
+    @Test fun nonAuthErrorsNeverTriggerLogin() {
+        for(code in listOf(403,429,500)) {
+            val cloud=SentiaCloud(SentiaTransport { route,_,_ ->
+                assertEquals("aquariums?full",route)
+                throw SentiaError("Unavailable",code)
+            })
+            val reader=SentiaReadSession(cloud,SentiaSession("test@example.org","old","device")) {
+                error("Non-auth failure must not load credentials")
+            }
+            assertThrows(SentiaError::class.java) { reader.read { cloud.inventory(it) } }
+            assertFalse(reader.recoveryAttempted)
+        }
+        assertTrue(sentiaAuthRejection(403,"aquariums?full","Bearer error=invalid_token"))
+        assertFalse(sentiaAuthRejection(403,"aquariums?full","Permission denied"))
+        assertFalse(sentiaAuthRejection(429,"mobile/login","Rate limit"))
+    }
+    @Test fun rejectedPasswordIsNotRetriedInSamePoll() {
+        var logins=0
+        val saved=SentiaCredentials.create("test@example.org","fake")
+        val cloud=SentiaCloud(SentiaTransport { route,_,_ ->
+            if(route=="mobile/login") logins++
+            throw SentiaError("Rejected",401)
+        })
+        val reader=SentiaReadSession(cloud,SentiaSession(saved.email,"old",null)) { saved }
+        repeat(2) { assertThrows(SentiaError::class.java) { reader.read { cloud.inventory(it) } } }
+        assertEquals(1,logins)
+    }
     @Test fun scheduleWindowUsesMinutes() {
         val s=SentiaSchedule(true,10.0,2.5,4,660,1260,1,listOf(false,false,false,false,false,false,false))
         assertEquals("Every day",s.recurrence())
