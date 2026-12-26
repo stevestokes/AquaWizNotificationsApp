@@ -19,6 +19,29 @@ class SentiaTest {
         supplement.put("name","Custom solution").put("symbol","MN")
         assertEquals("Mn",SentiaData.inventory(payload).single().elementSymbol)
     }
+    @Test fun concentrationSuffixPreservesElementAndStrength() {
+        val examples = listOf(
+            Triple("Iron @5×","Fe","5×"),
+            Triple("Nickel @2x","Ni","2×"),
+            Triple("Manganese @5X","Mn","5×"),
+            Triple("Cobalt (2.5x)","Co","2.5×"),
+            Triple("Zinc 4(x)","Zn","4×"),
+            Triple("Selenium@ 3 x","Se","3×")
+        )
+        examples.forEach { (raw,symbol,strength) ->
+            assertEquals(symbol,ReefElementSymbols.resolve(raw,null))
+            assertEquals(strength,ReefElementSymbols.label(raw).concentration)
+        }
+        assertEquals("Iron",ReefElementSymbols.label("Iron @5×").name)
+        assertNull(ReefElementSymbols.label("Chromium").concentration)
+        assertEquals("Complex",ReefElementSymbols.label("Complex").name)
+        assertNull(ReefElementSymbols.resolve("Complex 5x",null))
+        val pump=SentiaData.inventory(sample).single().copy(supplement="Iron @5×")
+        assertEquals("Fe",pump.elementSymbol)
+        assertEquals("Iron",pump.displayName)
+        assertEquals("5×",pump.concentrationLabel)
+        assertEquals("Iron @5×",pump.supplement)
+    }
     @Test fun inventory() {
         val d=SentiaData.inventory(sample).single()
         assertEquals(20.0,d.remainingMl!!,0.001)
