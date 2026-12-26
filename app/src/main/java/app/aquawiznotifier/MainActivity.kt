@@ -242,7 +242,7 @@ class MainActivity : Activity() {
         }
 
         val content = SwipeNavigationLayout(this) { forward ->
-            val sections = listOf("home", "history", "reef", "status", "config").filter { it != "status" || store.showStatusTab() }
+            val sections = listOf("home", "history", "reef", "sentia", "status", "config").filter { it != "status" || store.showStatusTab() }
             val next = sections.indexOf(currentSection) + if (forward) 1 else -1
             sections.getOrNull(next)?.let(::showSection)
         }
@@ -250,7 +250,6 @@ class MainActivity : Activity() {
         sentia = SentiaPanel(this, store)
         homeSection = HomeDashboardView(this, store)
         homeSection.addReefCard(reef.card)
-        homeSection.addReefCard(sentia.card)
         homeRefresh = PullRefreshView(this, { homeSection.canScrollVertically(-1) }, ::refreshMeasurements).apply {
             addView(homeSection, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -258,6 +257,7 @@ class MainActivity : Activity() {
         historySection = buildHistorySection()
         insights = ReefInsights(this, store)
         content.addView(insights, FrameLayout.LayoutParams(-1,-1))
+        content.addView(sentia.page, FrameLayout.LayoutParams(-1,-1))
         configSection = buildConfigSection()
 
         content.addView(homeRefresh, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -272,7 +272,7 @@ class MainActivity : Activity() {
 
     private fun showSection(section: String) {
         val previous = currentSection
-        val views = linkedMapOf("home" to homeRefresh, "reef" to insights, "history" to historySection, "status" to statusSection, "config" to configSection)
+        val views = linkedMapOf("home" to homeRefresh, "history" to historySection, "reef" to insights, "sentia" to sentia.page, "status" to statusSection, "config" to configSection)
         val incoming = views[section] ?: return
         val outgoing = views[previous]
         val contentWidth = (incoming.parent as? View)?.width ?: 0
@@ -280,6 +280,7 @@ class MainActivity : Activity() {
         currentSection = section
         reef.section(section == "home")
         if(section=="reef") insights.refresh()
+        if(section=="sentia") sentia.onShown() else sentia.onHidden()
         hasSelectedSection = true
         views.values.forEach { view ->
             view.animate().cancel(); view.animate().withEndAction(null)
@@ -551,7 +552,7 @@ class MainActivity : Activity() {
     private fun selectInitialSection(restoredSection: String? = null) {
         val configured = store.session()?.accessToken?.isNotBlank() == true && !store.selectedDevice().isNullOrBlank()
         val restored = restoredSection?.takeIf {
-            it in listOf("home", "history", "reef", "config") || (it == "status" && store.showStatusTab())
+            it in listOf("home", "history", "reef", "sentia", "config") || (it == "status" && store.showStatusTab())
         }
         showSection(if (configured && !store.authPaused()) restored ?: "home" else "config")
     }
