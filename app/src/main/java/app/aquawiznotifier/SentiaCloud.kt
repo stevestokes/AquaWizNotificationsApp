@@ -8,7 +8,30 @@ import java.time.LocalDate
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
-internal class SentiaError(message: String, val code: Int = 0) : Exception(message)
+internal class SentiaError(message: String, val code: Int = 0, val authRejected: Boolean = code==401) : Exception(message)
+internal fun sentiaAuthRejection(status: Int, route: String, hint: String): Boolean {
+    if(status==401) return true
+    if(route=="mobile/login" || route=="mobile/authenticate") return status==400 || status==403 || status in 200..299
+    val value=hint.lowercase(java.util.Locale.ROOT)
+    return (status==403 || status in 200..299) && (
+        value.contains("invalid_token") || value.contains("token_expired") ||
+        value.contains("unauthenticated") || value.contains("not authenticated") ||
+        (("token" in value || "bearer" in value || "jwt" in value) &&
+            listOf("expired","invalid","revoked","unauthorized","not valid").any { it in value }))
+}
+internal class SentiaCredentials(val email: String,val password: String,val identifier: String) {
+    fun json() = JSONObject().put("email",email).put("password",password).put("identifier",identifier).toString()
+    override fun toString() = "SentiaCredentials(redacted)"
+    companion object {
+        fun create(email: String,password: String) = SentiaCredentials(email,password,
+            UUID.randomUUID().toString().replace("-","").take(16))
+        fun read(raw: String?) = runCatching {
+            val j=JSONObject(raw ?: return null)
+            SentiaCredentials(j.getString("email"),j.getString("password"),j.getString("identifier"))
+                .takeIf { it.email.isNotBlank() && it.password.isNotEmpty() && it.identifier.matches(Regex("[a-fA-F0-9]{16}")) }
+        }.getOrNull()
+    }
+}
 internal fun interface SentiaTransport {
     fun call(route: String, token: String?, body: JSONObject?): JSONObject
 }
@@ -30,19 +53,43 @@ internal object SentiaHttps : SentiaTransport {
                 c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val status = c.responseCode
-            if (status !in 200..299) throw SentiaError(when(status) {
-                401,403 -> "Sentia sign-in expired or was rejected."
-                429 -> "Sentia rate limit reached; waiting before retry."
-                else -> "Sentia unavailable (HTTP $status)."
-            },status)
+            if (status !in 200..299) {
+                // Inspect only a bounded response hint; never expose vendor bodies or credentials.
+                val hint=runCatching {
+                    c.errorStream?.bufferedReader()?.use { reader ->
+                        val buffer=CharArray(2048)
+                        val count=reader.read(buffer)
+                        if(count>0)String(buffer,0,count) else ""
+                    }.orEmpty()
+                }.getOrDefault("")+" "+c.getHeaderField("WWW-Authenticate").orEmpty()
+                val rejected=sentiaAuthRejection(status,route,hint)
+                throw SentiaError(when {
+                    rejected -> "Sentia sign-in expired or was rejected."
+                    status==403 -> "Sentia denied access to this request."
+                    status==429 -> "Sentia rate limit reached; waiting before retry."
+                    else -> "Sentia unavailable (HTTP $status)."
+                },status,rejected)
+            }
             val result = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            if (result.opt("result") == false) throw SentiaError("Sentia rejected the request.")
+            if (result.opt("result") == false) {
+                val hint=listOf("message","error","error_description","code").joinToString(" ") { result.optString(it) }.take(2048)
+                throw SentiaError("Sentia rejected the request.",status,sentiaAuthRejection(status,route,hint))
+            }
             return result
         } finally { c.disconnect() }
     }
 }
 internal data class SentiaSession(val email: String, val token: String, val deviceToken: String?) {
     fun json() = JSONObject().put("email",email).put("token",token).put("deviceToken",deviceToken).toString()
+    override fun toString() = "SentiaSession(redacted)"
+    // JWT expiry is only an additional hint when the server refuses access (opaque tokens also work).
+    fun expiredAt(now: Instant=Instant.now()): Boolean = runCatching {
+        val pieces=token.split('.')
+        if(pieces.size!=3 || pieces[1].length>8192) return@runCatching false
+        val payload=JSONObject(String(java.util.Base64.getUrlDecoder().decode(pieces[1]),Charsets.UTF_8))
+        val expiry=payload.optLong("exp",0L)
+        expiry>0L && expiry<=now.epochSecond
+    }.getOrDefault(false)
     companion object {
         fun read(raw: String?) = runCatching {
             val j = JSONObject(raw ?: return null)
@@ -174,28 +221,63 @@ internal object SentiaData {
     }
 }
 internal class SentiaCloud(private val transport: SentiaTransport = SentiaHttps) {
-    private fun session(email: String, r: JSONObject, oldDevice: String? = null): SentiaSession {
+    private fun session(email: String, r: JSONObject, oldDevice: String? = null, authResponse: Boolean=false): SentiaSession {
         val device = r.findToken(setOf("device_token")) ?: oldDevice
         val token = r.findToken(setOf("token","access_token","session_token"))
-            ?: throw SentiaError("Sentia returned no session token.")
+            ?: throw SentiaError("Sentia returned no session token.",0,authResponse)
         return SentiaSession(email,token,device)
     }
-    fun login(email: String,password: String): SentiaSession {
-        val r = transport.call("mobile/login",null,JSONObject().put("email",email).put("password",password)
-            .put("identifier", UUID.randomUUID().toString().replace("-","").take(16)))
+    fun login(email: String,password: String): SentiaSession = login(SentiaCredentials.create(email,password))
+    fun login(credentials: SentiaCredentials): SentiaSession {
+        val email=credentials.email
+        val r = transport.call("mobile/login",null,JSONObject().put("email",email).put("password",credentials.password)
+            .put("identifier",credentials.identifier))
         val device = r.findToken(setOf("device_token"))
         if (r.findToken(setOf("token","access_token","session_token")) == null && device != null)
             return refresh(SentiaSession(email,"",device))
-        return session(email,r)
+        return session(email,r,authResponse=true)
     }
     fun refresh(s: SentiaSession): SentiaSession {
         val device = s.deviceToken ?: throw SentiaError("Sign in to Sentia again.",401)
         return session(s.email,transport.call("mobile/authenticate",null,
-            JSONObject().put("email",s.email).put("device_token",device)),device)
+            JSONObject().put("email",s.email).put("device_token",device)),device,authResponse=true)
     }
     fun inventory(s: SentiaSession) = SentiaData.inventory(transport.call("aquariums?full",s.token,null))
     fun history(s: SentiaSession,id: String): List<SentiaDose> {
         require(id.matches(Regex("[A-Za-z0-9_-]+")))
         return SentiaData.history(transport.call("devices/$id/doses_history",s.token,null))
+    }
+}
+
+/** One recovery budget per poll: use the bearer first, then device token, then saved sign-in if rejected. */
+internal class SentiaReadSession(private val cloud: SentiaCloud, initial: SentiaSession,private val credentials: () -> SentiaCredentials?) {
+    var session=initial
+        private set
+    private var deviceAttempted=false
+    private var passwordAttempted=false
+    val recoveryAttempted get()=deviceAttempted||passwordAttempted
+    private fun rejection(e: SentiaError): Boolean=e.authRejected || (e.code==403 && session.expiredAt())
+    fun <T> read(operation:(SentiaSession)->T): T {
+        val initialError=try { return operation(session) } catch(e: SentiaError) {
+            if(!rejection(e)) throw e
+            e
+        }
+        if(!deviceAttempted && !passwordAttempted && session.deviceToken!=null) {
+            deviceAttempted=true
+            try {
+                session=cloud.refresh(session)
+                return operation(session)
+            } catch(e: SentiaError) {
+                if(!rejection(e))throw e
+            }
+        }
+        val saved=if(passwordAttempted) null else credentials()?.takeIf { it.email.equals(session.email,true) }
+        if(!passwordAttempted && saved!=null) {
+            passwordAttempted=true
+            session=cloud.login(saved)
+            return operation(session)
+        }
+        if(!passwordAttempted) throw SentiaError("Connect Sentia once to enable automatic sign-in.",401,true)
+        throw initialError
     }
 }
