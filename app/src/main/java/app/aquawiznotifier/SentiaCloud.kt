@@ -61,13 +61,34 @@ private fun JSONObject.findToken(names: Set<String>): String? {
 internal data class SentiaDoser(
     val id: String, val tank: String, val supplement: String, val active: Boolean,
     val remainingMl: Double?, val dailyMl: Double?, val low: Boolean, val empty: Boolean,
-    val minimumMl: Double?, val lastStatus: Instant?, val dailySchedule: Boolean
+    val minimumMl: Double?, val lastStatus: Instant?, val dailySchedule: Boolean,
+    val capacityMl: Double? = null, val position: Int? = null,
+    val schedules: List<SentiaSchedule> = emptyList()
 ) {
+    val reservoirFraction: Double? get() = if (capacityMl != null && capacityMl > 0 && remainingMl != null) (remainingMl/capacityMl).coerceIn(0.0,1.0) else null
     val daysLeft: Double? get() = if (active && dailySchedule && dailyMl != null && dailyMl > 0 && remainingMl != null) remainingMl/dailyMl else null
     val warning: String? get() = when {
         empty -> "Reservoir empty (Sentia alert)"
         low -> "Reservoir low (Sentia alert)"
         daysLeft != null && daysLeft!! <= 3 -> "Estimated refill within 3 days"
+        else -> null
+    }
+}
+internal data class SentiaSchedule(val selected: Boolean, val dailyMl: Double?, val unitMl: Double?,
+    val dosesPerDay: Int?, val startMinute: Int?, val endMinute: Int?, val intervalDays: Int?,
+    val daysOfWeek: List<Boolean>) {
+    fun window(): String? {
+        fun clock(m: Int?): String? = m?.takeIf { it in 0..1439 }?.let {
+            java.time.LocalTime.of(it/60,it%60).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a",java.util.Locale.getDefault()))
+        }
+        val start=clock(startMinute) ?: return null
+        return clock(endMinute)?.let { "$start – $it" } ?: start
+    }
+    fun recurrence(): String? = when {
+        daysOfWeek.size == 7 && daysOfWeek.all { it } -> "Every day"
+        daysOfWeek.size == 7 && daysOfWeek.any { it } -> "Selected weekdays"
+        intervalDays == 1 -> "Every day"
+        intervalDays != null && intervalDays > 1 -> "Every $intervalDays days"
         else -> null
     }
 }
@@ -80,7 +101,19 @@ internal object SentiaData {
                 val dosing = d.optJSONObject("DeviceDosing") ?: return@mapNotNull null
                 val supplement = dosing.optJSONObject("Supplement")?.text("name") ?: return@mapNotNull null
                 val id = d.text("id")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) } ?: return@mapNotNull null
-                val schedule = dosing.optJSONArray("Schedules")?.optJSONObject(dosing.optInt("active_schedule_idx",0)-1)
+                val rawSchedules = dosing.optJSONArray("Schedules")
+                val index = dosing.optInt("active_schedule_idx",0)-1
+                val schedule = rawSchedules?.optJSONObject(index)
+                fun JSONObject.positiveInt(key: String) = optInt(key,-1).takeIf { it>0 }
+                fun JSONObject.minute(key: String) = optInt(key,-1).takeIf { it in 0..1439 }
+                val schedules = rawSchedules?.objects()?.mapIndexed { i, row ->
+                    val days = runCatching { JSONArray(row.optString("day_of_week")).let { a ->
+                        (0 until a.length()).map { a.optBoolean(it) }
+                    } }.getOrDefault(emptyList())
+                    SentiaSchedule(i==index,row.num("daily_dose"),row.num("unit_dose"),
+                        row.positiveInt("daily_dose_number"),row.minute("start_time"),row.minute("end_time"),
+                        row.positiveInt("day_interval"),days)
+                }.orEmpty()
                 val reservoir = dosing.num("reservoir_ml")
                 val supplied = dosing.num("supplied_ml")
                 val remaining = if (reservoir != null && supplied != null) (reservoir-supplied).coerceAtLeast(0.0) else null
@@ -89,7 +122,8 @@ internal object SentiaData {
                 SentiaDoser(id,a.text("name") ?: "Aquarium",supplement,dosing.optInt("status",-1)==1,
                     remaining,schedule?.num("daily_dose"),d.optBoolean("alert_reservoir_low"),
                     d.optBoolean("alert_reservoir_empty"),dosing.num("reservoir_min_ml"),
-                    runCatching { Instant.parse(d.getString("last_status_update")) }.getOrNull(),everyDay)
+                    runCatching { Instant.parse(d.getString("last_status_update")) }.getOrNull(),everyDay,
+                    reservoir,dosing.optInt("position",-1).takeIf { it>=0 },schedules)
             }
         }.distinctBy { it.id }.sortedWith(compareBy({it.tank},{it.supplement}))
     }
