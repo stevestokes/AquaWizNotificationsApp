@@ -149,7 +149,7 @@ internal object TankLog {
             }
         }
     }
-    fun read(c:Context,store:SecureStore,done:(List<TankEvent>,Boolean)->Unit){
+    fun read(c:Context,store:SecureStore,raw:Boolean=false,done:(List<TankEvent>,Boolean)->Unit){
         val app=c.applicationContext
         executor.execute{
             val data=runCatching{
@@ -164,6 +164,7 @@ internal object TankLog {
                             cursor.getString(5).takeIf{it.isNotEmpty()}?.let{Instant.parse(it)},cursor.getString(6).takeIf{it.isNotEmpty()}?.let{LocalDate.parse(it)}))
                     }
                 }
+                if(raw)return@runCatching list.toList()
                 val annotated=if(sentiaAccount!=null) sentiaMaintenanceEvents(list,SentiaMaintenanceStore.read(app,sentiaAccount)) else list
                 annotated+journalEvents(JSONObject(app.book(store).getString("log","{}")?:"{}"))
             }

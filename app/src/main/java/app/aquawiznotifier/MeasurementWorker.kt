@@ -69,6 +69,7 @@ class MeasurementWorker(context: Context, params: WorkerParameters) : Worker(con
             val anchor = store.lastMeasurementEpochMs()?.let(Instant::ofEpochMilli) ?: measurement.measuredAt
             val next = PollCadence.nextRun(Instant.now(), anchor, store.measurementIntervalMinutes())
             PollScheduler.schedule(applicationContext, next)
+            TankSync.start(applicationContext,store)
             runCatching { checkReefAlerts(applicationContext,store) }.onFailure { store.appendActivity("Reef report unavailable") }
             return Result.success()
         } catch (e: AquaWizApi.ApiException) {

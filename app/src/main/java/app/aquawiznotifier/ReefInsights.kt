@@ -112,7 +112,7 @@ internal fun reefSignals(report:JSONObject, log:JSONObject, history:List<Measure
     return cards
 }
 
-private fun Context.reefOn()=getSharedPreferences("reef_options",0).let{it.getBoolean("apex",false)&&it.getBoolean("supabase",false)}
+internal fun Context.reefOn()=getSharedPreferences("reef_options",0).let{it.getBoolean("apex",false)&&it.getBoolean("supabase",false)}
 internal fun SecureStore.deviceKey()=selectedDevice()?:session()?.devices?.firstOrNull().orEmpty()
 internal fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_"+store.deviceKey()+"_"+JSONObject(store.reefSession()?:"{}").optString("ref"),0)
 internal class ReefInsights(private val host:Activity,private val store:SecureStore):ScrollView(host){

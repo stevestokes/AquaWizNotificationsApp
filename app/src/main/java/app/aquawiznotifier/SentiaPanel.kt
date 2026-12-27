@@ -166,6 +166,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private fun message(e: Throwable) = (e as? SentiaError)?.message ?: "Unable to reach Sentia. Try again."
     fun onShown() { shown=true; render() }
     fun onHidden() { shown=false }
+    fun reloadMaintenance(){ maintenanceAccount=null;lastRender=null;render() }
     fun resume() { foreground=true; render(); poll() }
     fun pause() { foreground=false; handler.removeCallbacks(tick) }
     private fun schedule(delay: Long=60000L) {
@@ -224,6 +225,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
                     }
                     state.text=if(historyFailed) "Connected · some history unavailable" else "Connected; read-only"
                     val warnings=inventory.associate{d->d.id to notices(d).map{if(it.startsWith("Pump status is "))"Pump status is stale" else it}}
+                    TankSync.inventory(host,session.email,inventory)
                     TankLog.pumps(host,session.email,inventory,records,warnings)
                     dispatchAlerts(inventory,session.email)
                 }.onFailure {

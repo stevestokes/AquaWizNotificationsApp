@@ -357,7 +357,7 @@ class SecureStore(context: Context) {
         prefs.edit().putString("last_measurement_json", measurementJson(serial, measurement).toString()).apply()
     }
 
-    private fun measurementJson(serial: String, m: Measurement): JSONObject = JSONObject()
+    internal fun measurementJson(serial: String, m: Measurement): JSONObject = JSONObject()
         .put("serial", serial)
         .put("fingerprint", m.fingerprint)
         .put("kh", m.kh)

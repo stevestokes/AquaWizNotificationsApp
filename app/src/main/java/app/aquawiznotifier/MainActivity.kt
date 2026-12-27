@@ -112,10 +112,24 @@ class MainActivity : Activity() {
         if (hadFutureAnchor && store.session() != null && !store.authPaused()) PollScheduler.start(this, true)
     }
 
+    private val webSync=object:Runnable {
+        override fun run(){
+            if(!observing)return
+            TankSync.start(this@MainActivity,store){
+                if(observing && ::timeline.isInitialized){
+                    updateHistory()
+                    sentia.reloadMaintenance()
+                    if(currentSection=="reef")insights.refresh(true)
+                }
+            }
+            uiHandler.postDelayed(this,60000L)
+        }
+    }
     override fun onResume() {
         super.onResume()
         if (checkAppearance()) return
         observing = true
+        uiHandler.post(webSync)
         TankLog.changed={if(observing && currentSection=="history")updateHistory()}
         store.observeChanges(changes,true)
         if (::reef.isInitialized) reef.resume()
@@ -136,6 +150,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         TankLog.changed=null
         observing = false
+        uiHandler.removeCallbacks(webSync)
         store.observeChanges(changes,false)
         uiHandler.removeCallbacks(clockTick)
         uiHandler.removeCallbacks(refreshVisible)
