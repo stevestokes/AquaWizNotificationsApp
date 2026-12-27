@@ -2,6 +2,46 @@
 const base='https://jfyhnyybvlhjoksjious.supabase.co', apikey='sb_publishable_wQe9IYcHANJGzQ9wbzog0Q_nH3_ZpC2'
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),now=()=>new Date().toISOString(),date=v=>new Date(v).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}),day=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'America/Detroit'})
 let session=null,gen=0,refreshing=false,tab='Overview',metric='ph',range=1,filter='All',query='',cursor=0,records=new Map(),report={},samples=[],channels=[],pumps=[],doses=[],show=60
+const vendors={sentia:{},aquawiz:{}}
+const vendorNames={sentia:'Sentia',aquawiz:'AquaWiz'}
+async function vendor(provider,action,fields={}){
+ const id=gen,v=vendors[provider]
+ if(v.busy)return
+ v.busy=true
+ try{
+ const response=await api('/functions/v1/reef-vendors',{provider,action,...fields})
+ if(id!==gen)return
+ if(response.state==='waiting')return 'waiting'
+ if(response.state==='connected'||response.state==='disconnected'){
+ v.result=response;v.updated=date(now())
+ }
+ v.state=response.state
+ return v.state
+ }catch{v.state='unavailable';return v.state}
+ finally{v.busy=false}
+}
+function connections(){
+ return '<article><h2>Cloud connections</h2><p>Optional · Encrypted in Supabase Vault. The dashboard checks the vendor while this page is open. Disconnect to remove saved cloud credentials.</p>'+Object.keys(vendors).map(k=>{
+ const v=vendors[k],connected=v.state==='connected'
+ return row(vendorNames[k],(v.state||'Checking')+(v.updated?' · '+v.updated:''),'Read only', '<div class="row">'+btn(connected?'Replace':'Connect','connect',k)+(v.state!=='disconnected'?btn('Disconnect','remove',k):'')+'</div>')
+ }).join('')+'</article>'
+}
+function account(provider,remove){
+ const aw=provider==='aquawiz',name=vendorNames[provider]
+ $('#edit h2').textContent=(remove?'Disconnect ':'Connect ')+name
+ $('#fields').innerHTML=remove?'<p>Remove the cloud password and session? Android sign-in and tank history will remain intact.</p>':
+ '<p>Save this sign-in encrypted in Supabase Vault. '+(aw?'Global server only. A new sign-in can interrupt an existing AquaWiz session.':'Sentia will try the device token before signing in again.')+'</p><label>'+(aw?'Username':'Email')+'<input name="user" autocomplete="off" required type="'+(aw?'text':'email')+'"></label><label>Password<input name="password" autocomplete="off" required type="password"></label>'+(aw?'<label>Controller serial<input name="serial" required pattern="[A-Za-z0-9_\\-]+"></label>':'')
+ $('#problem').textContent=''
+ $('#save').textContent=remove?'Disconnect':'Save & verify'
+ dialog.showModal()
+ $('#edit').onsubmit=async e=>{
+ e.preventDefault();$('#save').disabled=true;$('#cancel').disabled=true
+ const state=await vendor(provider,remove?'remove':'connect',Object.fromEntries(new FormData(e.target)))
+ e.target.reset();$('#save').disabled=false;$('#cancel').disabled=false
+ if(state===(remove?'disconnected':'connected')){dialog.close();render()}
+ else $('#problem').textContent=state==='waiting'?'Please wait 90 seconds and retry.':state==='reconnect'?'Sign-in rejected. Verify the account and controller.':'Unable to verify. Check the connection and try again.'
+ }
+}
 const sections=['Overview','History','Dosing','Intelligence','Equipment','Chemistry','Maintenance','Settings']
 const metrics={ph:['Display pH',''],alk_dkh:['Trident alk','dKH'],reactor_ph:['Reactor pH',''],display_temp_f:['Display temp','°F'],ca_ppm:['Calcium','ppm'],mg_ppm:['Magnesium','ppm'],orp_mv:['ORP','mV'],salt_raw:['Salt probe','raw'],aw:['AquaWiz alk','dKH']}
 const options=(xs,v)=>xs.map(x=>'<option '+(x===v?'selected':'')+'>'+esc(x)+'</option>').join('')
@@ -32,6 +72,10 @@ async function refresh(){
  const id=gen
  try{
  if(session.expires_at*1000<Date.now()+90000){let next=await api('/auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token},null);if(id!==gen)return;session=next}
+ if(Date.now()-(refresh.lastVendor||0)>150000){
+ refresh.lastVendor=Date.now()
+ await Promise.all(Object.keys(vendors).filter(k=>!['disconnected','reconnect'].includes(vendors[k].state)).map(k=>vendor(k,'read')))
+ }
  const path='/rest/v1/'
  const [r,s,c,p,d]=await Promise.all([api(path+'rpc/aw_reef_report',{}),api(path+'aw_samples?select=observed_at,ph,reactor_ph,alk_dkh,ca_ppm,mg_ppm,display_temp_f,orp_mv,salt_raw,watts,amps&order=observed_at.desc&limit=1'),channels.length?channels:api(path+'aw_channels?select=label,did&channel_type=eq.pwr'),api(path+'aw_sentia_current?select=*'),api(path+'aw_sentia_doses?select=*&order=day.desc&limit=500'),sync()])
  if(id!==gen)return
@@ -58,7 +102,10 @@ $('#auth').onsubmit=async e=>{
 $('#logout').onclick=async()=>{gen++;const token=session?.access_token;session=null;$('#shell').hidden=true;$('#view').replaceChildren();try{await api('/auth/v1/logout?scope=local',{},token)}catch{}location.reload()}
 $('#reload').onclick=refresh
 setInterval(()=>{if(!document.hidden)refresh()},90000)
-function readings(){return entries('reading').filter(([k])=>!get('hidden:'+k).value).sort((a,b)=>b[1].measuredAt-a[1].measuredAt)}
+function readings(){
+ const all=entries('reading'),times=new Set(all.map(([,m])=>Math.floor(m.measuredAt/60000)))
+ return all.filter(([k])=>!get('hidden:'+k).value).concat((vendors.aquawiz.result?.readings||[]).filter(m=>!times.has(Math.floor(m.measuredAt/60000))).map(m=>['live:'+m.measuredAt,m])).sort((a,b)=>b[1].measuredAt-a[1].measuredAt)
+}
 function chart(){
  return '<article class="hero"><div class="between"><h2>Water trends</h2><div class="row"><select id="metric" aria-label="Metric">'+Object.keys(metrics).map(k=>'<option value="'+k+'" '+(metric===k?'selected':'')+'>'+metrics[k][0]+'</option>').join('')+'</select><select id="range" aria-label="Period"><option value="1">6 hours</option><option value="7" '+(range===7?'selected':'')+'>7 days</option><option value="30" '+(range===30?'selected':'')+'>30 days</option></select></div></div><canvas class="chart"></canvas><small id="tip"></small></article>'
 }
@@ -84,6 +131,7 @@ window.onresize=plot
 function pumpData(){
  let m=new Map(pumps.map(p=>[p.device_id,{name:p.supplement,tank:p.aquarium,remaining:p.reservoir_ml,daily:p.daily_ml,active:p.active,seen:p.collected_at}]))
  for(let [id,p] of entries('pump'))m.set(id,p)
+ for(const p of vendors.sentia.result?.pumps||[])m.set(p.id,{...m.get(p.id),...p})
  return m
 }
 function doseMap(){
@@ -95,7 +143,7 @@ function actual(k,v){let off=get('correction:'+k).excludedMl||0;return v==null||
 function timeline(){
  const m=new Map(),add=(k,t,cat,title,detail='',action='')=>m.set(k,{t,cat,title,detail,action})
  for(const [k,b] of entries('event'))if(!k.startsWith('dose:'))add(k,b.at||b.day,b.type,b.title,b.source+' · '+b.detail)
- for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?b.doseMl+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),btn('Note','note',id))
+ for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?b.doseMl+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id))
  for(const [k,b] of entries('cal'))if(!b.hidden)add(k,b.at,'Manual',b.title)
  for(const [k,b] of entries('journal'))add(k,k,'Manual','Water tests & notes',Object.entries(b).map(([n,v])=>n+' '+v).join(' · '),btn('Edit','journal',k))
  for(const [k,b] of entries('correction'))add(k,b.date,'Dosing · Manual',b.supplement+' maintenance',b.excludedMl+' mL excluded · '+b.refillMl+' mL refill · '+b.note,btn('Edit','correct',k))
@@ -130,7 +178,7 @@ function render(){
  }
  if(tab==='Equipment')html=monitor+'<div class="grid">'+(s.watts||[]).map((w,i)=>stat(channels.find(c=>c.did===([7,8,10][Math.floor(i/8)]+'_P'+(8+i%8)))?.label||'Outlet '+(i+1),w,'W',(s.amps?.[i]??'—')+' A')).join('')+'</div>'
  if(tab==='Maintenance')html='<article><div class="between"><h2>Maintenance log</h2>'+btn('Log maintenance','new')+'</div>'+timeline().filter(x=>x.cat.includes('Manual')).slice(0,80).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t),x.action)).join('')+'</article>'
- if(tab==='Settings')html='<article><h2>Connections</h2>'+row('Supabase',session.user.email,'Reader')+row('AquaWiz',readings().length+' measurements · '+pumpData().size+' pumps','Android sync')+row('Apex',s.observed_at?date(s.observed_at):'No data','Synology collector')+'<p>Open this page to refresh every 90 seconds. Keep Android connected to sync local data. Device credentials, notification permissions and control settings stay on your phone. Journal dates use Eastern time.</p></article>'
+ if(tab==='Settings')html=connections()+'<article><h2>Connections</h2>'+row('Supabase',session.user.email,'Reader')+row('AquaWiz',readings().length+' measurements · '+pumpData().size+' pumps','Android sync')+row('Apex',s.observed_at?date(s.observed_at):'No data','Synology collector')+'<p>Open this page to refresh every 90 seconds. Keep Android connected to sync local data. Android credentials stay on your phone. Optional cloud logins are separate. Journal dates use Eastern time.</p></article>'
  $('#view').innerHTML=html
  if($('#metric')){$('#metric').onchange=e=>{metric=e.target.value;plot()};$('#range').onchange=e=>{range=+e.target.value;plot()};plot()}
  if($('#search')){$('#search').oninput=e=>{query=e.target.value;show=60;$('#feed').innerHTML=feed()};$('#filter').onchange=e=>{filter=e.target.value;show=60;$('#feed').innerHTML=feed()}}
@@ -164,11 +212,13 @@ function edit(action,id){
  try{let body=build(Object.fromEntries(new FormData(e.target)));await sync([{key,base:baseRev,body}]);dialog.close();render()}
  catch(err){$('#problem').textContent=err.message}finally{$('#save').disabled=false}}
 }
+dialog.onclose=()=>{$('#fields').replaceChildren();$('#save').textContent='Save'}
 $('#cancel').onclick=()=>dialog.close()
 $('#add').onclick=()=>edit('new')
 document.addEventListener('click',e=>{
  const {tab:t,act,key}=e.target.dataset
  if(t||act==='history'){tab=t||'History';render();window.scrollTo(0,0)}
  else if(act==='more'){show+=60;$('#feed').innerHTML=feed()}
+ else if(act==='connect'||act==='remove')account(key,act==='remove')
  else if(act)edit(act,key)
 })
