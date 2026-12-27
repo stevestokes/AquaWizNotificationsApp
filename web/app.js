@@ -128,6 +128,26 @@ function plot(){
  tip(points.at(-1));canvas.onpointermove=e=>tip(points.reduce((a,b)=>Math.abs(x(a[0])-e.offsetX)<Math.abs(x(b[0])-e.offsetX)?a:b))
 }
 window.onresize=plot
+const chemistryTiles = new Map()
+for(const [family,list] of Object.entries({
+ metal:'22 Ti Titanium,23 V Vanadium,24 Cr Chromium,25 Mn Manganese,26 Fe Iron,27 Co Cobalt,28 Ni Nickel,29 Cu Copper,30 Zn Zinc,42 Mo Molybdenum,74 W Tungsten',
+ salt:'3 Li Lithium,11 Na Sodium,12 Mg Magnesium,19 K Potassium,20 Ca Calcium,37 Rb Rubidium,38 Sr Strontium,56 Ba Barium',
+ halo:'9 F Fluorine Fluoride,17 Cl Chlorine Chloride,35 Br Bromine Bromide,53 I Iodine Iodide',
+ other:'5 B Boron,14 Si Silicon Silica,15 P Phosphorus,16 S Sulfur Sulphur,34 Se Selenium,50 Sn Tin'
+})){
+ for(const item of list.split(',')){
+  const [number,symbol,...names]=item.split(' ')
+  for(const label of [symbol,...names])chemistryTiles.set(label.toLowerCase(),{number,symbol,family})
+ }
+}
+function pumpTile(p,k,total){
+ const key=String(p.name||'').trim().replace(/\s*@?\s*(?:\d+(?:\.\d+)?x|x\d+)$/i,'').trim().toLowerCase()
+ const element=chemistryTiles.get(key)
+ const {family,number,symbol}=element||{family:'mix',number:'',symbol:'◇'}
+ return '<section class="pumpTile '+family+'"><div class="atom"><div><b>'+number+'</b><span>'+esc(p.tank)+'</span></div><strong aria-hidden="true">'+symbol+'</strong><h2>'+esc(p.name||'Supplement')+'</h2></div>'+
+ '<div class="amount"><small>Today</small><b>'+esc(actual(k,total))+'</b><span>'+ml(p.daily)+' mL scheduled</span><span>'+ml(p.remaining,1)+' mL remaining</span>'+
+ (p.warning?'<p class="danger">'+esc(p.warning)+'</p>':'')+btn('Maintenance','correct',k)+'<small>'+(p.seen?date(p.seen):'Status time unavailable')+'</small></div></section>'
+}
 function pumpData(){
  let m=new Map(pumps.map(p=>[p.device_id,{name:p.supplement,tank:p.aquarium,remaining:p.reservoir_ml,daily:p.daily_ml,active:p.active,seen:p.collected_at}]))
  for(let [id,p] of entries('pump'))m.set(id,p)
@@ -175,9 +195,9 @@ function render(){
  if(tab==='Intelligence')html=monitor+'<article><h2>Daily reviews</h2>'+entries('event').filter(([k])=>k.startsWith('review:')).reverse().slice(0,14).map(([,v])=>row(v.day,v.detail)).join('')+'<p class="note">Reviews sync when Reef Intelligence runs on Android.</p></article><article><h2>Resolved incidents</h2>'+alerts(inc.filter(i=>i.closed_at))+'</article>'
  if(tab==='Dosing'){
  const amounts=doseMap()
- html='<div class="grid">'+[...pumpData()].map(([id,p])=>{
+ html='<div class="pumpGrid">'+[...pumpData()].map(([id,p])=>{
  const k=id+':'+day()
- return '<div class="card"><small>'+esc(p.tank)+'</small><h2>'+esc(p.name)+'</h2><div class="value">'+esc(actual(k,amounts.get(k)))+'</div><small>Today · '+ml(p.daily)+' mL scheduled</small><p>'+ml(p.remaining,1)+' mL remaining</p><p class="danger">'+esc(p.warning)+'</p>'+btn('Maintenance','correct',k)+'<p class="note">'+(p.seen?date(p.seen):'Status time unavailable')+'</p></div>'
+ return pumpTile(p,k,amounts.get(k))
  }).join('')+'</div>'+(pumpData().size?'':'<article>Waiting for a Sentia inventory sync from Android.</article>')+'<article><h2>Dosing history</h2>'+timeline().filter(x=>x.cat.includes('Dosing')).slice(0,40).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t),x.action)).join('')+'</article>'
  }
  if(tab==='Equipment')html=monitor+'<div class="grid">'+(s.watts||[]).map((w,i)=>stat(channels.find(c=>c.did===([7,8,10][Math.floor(i/8)]+'_P'+(8+i%8)))?.label||'Outlet '+(i+1),w,'W',(s.amps?.[i]??'—')+' A')).join('')+'</div>'
@@ -226,3 +246,4 @@ document.addEventListener('click',e=>{
  else if(act==='connect'||act==='remove')account(key,act==='remove')
  else if(act)edit(act,key)
 })
+
