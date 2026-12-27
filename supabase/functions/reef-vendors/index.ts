@@ -47,7 +47,7 @@ async function read(c){
  const b=d.DeviceDosing
  if(!b?.Supplement?.name||!d.id)return []
  const n=b.Schedules?.[Number(b.active_schedule_idx)-1]
- return [{id:String(d.id),name:String(b.Supplement.name),tank:String(a.name||'Aquarium'),daily:n?.daily_dose==null?null:Number(n.daily_dose),
+ return [{id:String(d.id),color:typeof d.DeviceColor?.value==='string'&&/^[0-9a-f]{6}$/i.test(d.DeviceColor.value)?d.DeviceColor.value:null,name:String(b.Supplement.name),tank:String(a.name||'Aquarium'),daily:n?.daily_dose==null?null:Number(n.daily_dose),
  remaining:b.reservoir_ml!=null&&b.supplied_ml!=null?Math.max(0,b.reservoir_ml-b.supplied_ml):null,
  seen:d.last_status_update||null,warning:d.alert_reservoir_empty?'Reservoir empty':d.alert_reservoir_low?'Reservoir low':''}]
  }))}
