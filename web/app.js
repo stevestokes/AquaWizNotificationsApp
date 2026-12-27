@@ -139,16 +139,20 @@ function doseMap(){
  for(let [k,b] of entries('event'))if(k.startsWith('dose:'))m.set(k.slice(5),parseFloat(b.detail))
  return m
 }
-function actual(k,v){let off=get('correction:'+k).excludedMl||0;return v==null||v<off?'Pending':+(v-off).toFixed(3)+' mL'}
+function ml(value,digits=3){
+ if(value==null||value===''||!Number.isFinite(Number(value)))return '—'
+ return Number(value).toLocaleString('en-US',{maximumFractionDigits:digits,useGrouping:false})
+}
+function actual(k,v){let off=get('correction:'+k).excludedMl||0;return v==null||v<off?'Pending':ml(v-off)+' mL'}
 function timeline(){
  const m=new Map(),add=(k,t,cat,title,detail='',action='')=>m.set(k,{t,cat,title,detail,action})
  for(const [k,b] of entries('event'))if(!k.startsWith('dose:'))add(k,b.at||b.day,b.type,b.title,b.source+' · '+b.detail)
- for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?b.doseMl+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id))
+ for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?ml(b.doseMl)+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id))
  for(const [k,b] of entries('cal'))if(!b.hidden)add(k,b.at,'Manual',b.title)
  for(const [k,b] of entries('journal'))add(k,k,'Manual','Water tests & notes',Object.entries(b).map(([n,v])=>n+' '+v).join(' · '),btn('Edit','journal',k))
- for(const [k,b] of entries('correction'))add(k,b.date,'Dosing · Manual',b.supplement+' maintenance',b.excludedMl+' mL excluded · '+b.refillMl+' mL refill · '+b.note,btn('Edit','correct',k))
+ for(const [k,b] of entries('correction'))add(k,b.date,'Dosing · Manual',b.supplement+' maintenance',ml(b.excludedMl)+' mL excluded · '+ml(b.refillMl)+' mL refill · '+b.note,btn('Edit','correct',k))
  const ps=pumpData()
- for(const [k,v] of doseMap())add('dose:'+k,k.slice(-10),'Dosing',ps.get(k.slice(0,-11))?.name||'Sentia',actual(k,v)+' actual · '+v+' mL reported',btn('Adjust','correct',k))
+ for(const [k,v] of doseMap())add('dose:'+k,k.slice(-10),'Dosing',ps.get(k.slice(0,-11))?.name||'Sentia',actual(k,v)+' actual · '+ml(v)+' mL reported',btn('Adjust','correct',k))
  for(const i of report.incidents||[])for(const f of ['opened_at','closed_at'])if(i[f])add('incident:'+i.id+':'+f,i[f],'Reef · Alerts',f==='opened_at'?'Opened':'Resolved',i.message)
  return [...m.values()].filter(x=>x.t).sort((a,b)=>Date.parse(b.t)-Date.parse(a.t))
 }
@@ -173,7 +177,7 @@ function render(){
  const amounts=doseMap()
  html='<div class="grid">'+[...pumpData()].map(([id,p])=>{
  const k=id+':'+day()
- return '<div class="card"><small>'+esc(p.tank)+'</small><h2>'+esc(p.name)+'</h2><div class="value">'+esc(actual(k,amounts.get(k)))+'</div><small>Today · '+esc(p.daily??'—')+' mL scheduled</small><p>'+esc(p.remaining??'—')+' mL remaining</p><p class="danger">'+esc(p.warning)+'</p>'+btn('Maintenance','correct',k)+'<p class="note">'+(p.seen?date(p.seen):'Status time unavailable')+'</p></div>'
+ return '<div class="card"><small>'+esc(p.tank)+'</small><h2>'+esc(p.name)+'</h2><div class="value">'+esc(actual(k,amounts.get(k)))+'</div><small>Today · '+ml(p.daily)+' mL scheduled</small><p>'+ml(p.remaining,1)+' mL remaining</p><p class="danger">'+esc(p.warning)+'</p>'+btn('Maintenance','correct',k)+'<p class="note">'+(p.seen?date(p.seen):'Status time unavailable')+'</p></div>'
  }).join('')+'</div>'+(pumpData().size?'':'<article>Waiting for a Sentia inventory sync from Android.</article>')+'<article><h2>Dosing history</h2>'+timeline().filter(x=>x.cat.includes('Dosing')).slice(0,40).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t),x.action)).join('')+'</article>'
  }
  if(tab==='Equipment')html=monitor+'<div class="grid">'+(s.watts||[]).map((w,i)=>stat(channels.find(c=>c.did===([7,8,10][Math.floor(i/8)]+'_P'+(8+i%8)))?.label||'Outlet '+(i+1),w,'W',(s.amps?.[i]??'—')+' A')).join('')+'</div>'
