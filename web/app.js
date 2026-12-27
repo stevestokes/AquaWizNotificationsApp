@@ -140,11 +140,20 @@ for(const [family,list] of Object.entries({
   for(const label of [symbol,...names])chemistryTiles.set(label.toLowerCase(),{number,symbol,family})
  }
 }
+function pumpStyle(hex){
+ if(typeof hex!=='string'||!/^[a-f0-9]{6}$/i.test(hex))return ''
+ const linear=hex.match(/../g).map(pair=>{
+  const c=parseInt(pair,16)/255
+  return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4
+ })
+ const luminance=linear[0]*.2126+linear[1]*.7152+linear[2]*.0722
+ return ' style="--wash:#'+hex+';--ink:'+(luminance>.179?'#000':'#fff')+'"'
+}
 function pumpTile(p,k,total){
  const key=String(p.name||'').trim().replace(/\s*@?\s*(?:\d+(?:\.\d+)?x|x\d+)$/i,'').trim().toLowerCase()
  const element=chemistryTiles.get(key)
  const {family,number,symbol}=element||{family:'mix',number:'',symbol:'◇'}
- return '<section class="pumpTile '+family+'"><div class="atom"><div><b>'+number+'</b><span>'+esc(p.tank)+'</span></div><strong aria-hidden="true">'+symbol+'</strong><h2>'+esc(p.name||'Supplement')+'</h2></div>'+
+ return '<section class="pumpTile '+family+'"'+pumpStyle(p.color)+'><div class="atom"><div><b>'+number+'</b><span>'+esc(p.tank)+'</span></div><strong aria-hidden="true">'+symbol+'</strong><h2>'+esc(p.name||'Supplement')+'</h2></div>'+
  '<div class="amount"><small>Today</small><b>'+esc(actual(k,total))+'</b><span>'+ml(p.daily)+' mL scheduled</span><span>'+ml(p.remaining,1)+' mL remaining</span>'+
  (p.warning?'<p class="danger">'+esc(p.warning)+'</p>':'')+btn('Maintenance','correct',k)+'<small>'+(p.seen?date(p.seen):'Status time unavailable')+'</small></div></section>'
 }
