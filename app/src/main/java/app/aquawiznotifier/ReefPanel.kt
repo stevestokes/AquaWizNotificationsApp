@@ -110,10 +110,11 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     private val editor = LinearLayout(host).apply {
         orientation = LinearLayout.VERTICAL
         addView(label("Use your own AquaWiz Supabase project and a read-only account. Never enter the NAS password or a secret key.",13f))
-        listOf(ref,key,email,password,connect).forEach { addView(it) }
+        listOf(ref,key,email,password,connect).forEach { addView(it,AwUi.stacked(host)) }
     }
     fun configure(box: LinearLayout) {
-        listOf(apex,cloud,state,editor,forget).forEach { box.addView(it) }
+        box.addView(AwUi.label(host,"Neptune Apex",14f,true),AwUi.stacked(host))
+        listOf(apex,cloud,state,editor,forget).forEach { box.addView(it,AwUi.stacked(host)) }
         forget.setOnClickListener {
             store.saveReefSession(null)
             listOf(ref,key,email,password).forEach { it.text.clear() }
@@ -144,7 +145,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
     fun notificationOptions(box: LinearLayout) {
         val fields = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         fields.addView(label("Trident · add to KH alerts",14f,true))
-        fields.addView(label("All available values are saved in History. Choose which to show in expanded notifications.",12f))
+        fields.addView(label("All available values are saved in History. Choose which to show in expanded notifications.",12f),AwUi.stacked(host))
         for (series in ChartSeries.values().filter { it.trident }) {
             fields.addView(CheckBox(host).apply {
                 text = when(series) {
@@ -160,7 +161,7 @@ internal class ReefPanel(private val host: Activity, private val store: SecureSt
         }
         notificationOptions = fields
         fields.visibility = if (apex.isChecked) View.VISIBLE else View.GONE
-        box.addView(fields)
+        box.addView(fields,AwUi.stacked(host,AwUi.SECTION_GAP))
     }
 
     private fun reset() {

@@ -132,7 +132,7 @@ internal fun Context.book(store:SecureStore)=getSharedPreferences("reef_journal_
 internal class ReefInsights(private val host:Activity,private val store:SecureStore):ScrollView(host){
     private val body=LinearLayout(host).apply {
         orientation=LinearLayout.VERTICAL
-        val p=AwUi.dp(host,16); setPadding(p,p,p,p)
+        val p=AwUi.dp(host,AwUi.PAGE_INSET); setPadding(p,AwUi.dp(host,12),p,p)
     }
     private data class Dashboard(val report:JSONObject,val cards:List<Pair<String,String>>,val log:JSONObject)
     private var version=0
@@ -158,7 +158,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
         val p=dp(padding);setPadding(p,p,p,p)
     }
     private fun addCard(parent:LinearLayout,view:android.view.View) {
-        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(AwUi.SECTION_GAP)})
     }
     private fun section(title:String) {
         body.space(5)
@@ -168,7 +168,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
     private fun row(vararg items:android.view.View)=LinearLayout(host).apply {
         orientation=LinearLayout.HORIZONTAL
         gravity=android.view.Gravity.CENTER_VERTICAL
-        items.forEachIndexed { i,v -> addView(v,LinearLayout.LayoutParams(0,-2,1f).apply { if(i>0)leftMargin=dp(8) }) }
+        items.forEachIndexed { i,v -> addView(v,LinearLayout.LayoutParams(0,-2,1f).apply { if(i>0)marginStart=dp(AwUi.CONTROL_GAP) }) }
     }
     private fun metric(title:String,value:String,detail:String?=null,color:Int=AwUi.INK)=LinearLayout(host).apply {
         orientation=LinearLayout.VERTICAL
@@ -445,7 +445,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
         val inputs=listOf("Date","NO3","PO4","Alk","Ca","Mg","Supply","Note").associateWith{k->
             EditText(host).apply{
                 hint=when(k){"Date"->"YYYY-MM-DD · Eastern";"Supply"->"Total delivered dKH for day";"Note"->"Maintenance / water change / observation";else->k+if(k=="Alk")" dKH" else " ppm"}
-                form.addView(this)
+                form.addView(this,AwUi.stacked(host))
             }
         }
         inputs.getValue("Date").setText(today().toString())

@@ -56,3 +56,27 @@
 .doseList details[open] summary:after{transform:rotate(90deg)}
 .doseList .item{border-top:1px solid #dfe9ef;flex-wrap:wrap}
 @media(min-width:801px){aside{overflow-y:auto}}
+
+/* Consistent spacing shared by Overview, Timeline, History and configuration. */
+:root{--control-gap:8px;--section-gap:12px;--page-gap:16px}
+header,.row,.between,.controlGroup{gap:var(--control-gap)}
+.controlGroup{display:flex;align-items:center;flex-wrap:wrap}
+.reefmap .controlGroup button,.reefmap .navday button{margin:0;min-height:40px}
+.reefmap .track>.between:first-child{margin-bottom:var(--section-gap)}
+.reefmap .navday{margin-top:var(--section-gap)}
+.reefmap .ocean{margin-bottom:var(--control-gap)}
+.reefmap .controlGroup{margin-block:var(--section-gap)}
+.reefmap .between>.controlGroup{margin-block:0}
+.reefmap>article>.between{margin-bottom:var(--section-gap)}
+.reefmap h2{margin-block:var(--control-gap)}
+#view>.stats,#view>.grid,#view>article,#view>.pumpGrid{margin-bottom:var(--page-gap)}
+.stats,.grid,.board{gap:var(--page-gap)}
+.stats.pair{gap:var(--section-gap)}
+.trio{gap:var(--control-gap)}
+.trio>div,.trio strong,.stats .card{min-width:0;overflow-wrap:anywhere}
+.item>.row{gap:var(--control-gap);row-gap:var(--control-gap)}
+#view>article>h2,#view>article>.between{margin-bottom:var(--section-gap)}
+#view>article>p+button,#view>article>p+.row{margin-top:var(--control-gap)}
+#view .doseList{gap:var(--section-gap)}
+@media(max-width:1140px){.board{gap:var(--section-gap)}}
+@media(max-width:500px){.reefmap .controlGroup{row-gap:var(--control-gap)}.reefmap .controlGroup button{flex:1 0 auto}.reefmap .navday{gap:var(--control-gap)}.stats{gap:var(--section-gap)}}

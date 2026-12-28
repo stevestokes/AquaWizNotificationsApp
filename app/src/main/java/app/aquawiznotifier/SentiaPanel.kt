@@ -108,7 +108,9 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         prefs.edit().putBoolean("auth_paused",value).apply()
     }
     fun configure(parent: LinearLayout) {
-        parent.addView(enabled); parent.addView(notify); parent.addView(state); parent.addView(connect); parent.addView(forget)
+        parent.addView(View(host).apply{setBackgroundColor(AwUi.GRID)},AwUi.stacked(host,AwUi.SECTION_GAP,dp(1).coerceAtLeast(1)))
+        parent.addView(AwUi.label(host,"Sentia",14f,true),AwUi.stacked(host,AwUi.SECTION_GAP))
+        listOf(enabled,notify,state,connect,forget).forEach { parent.addView(it,AwUi.stacked(host)) }
         enabled.setOnCheckedChangeListener { _, on ->
             prefs.edit().putBoolean("enabled",on).apply()
             generation++; setAuthPause(false); lastRead=0; lastHistory=0; nextPollAt=0; lastRender=null

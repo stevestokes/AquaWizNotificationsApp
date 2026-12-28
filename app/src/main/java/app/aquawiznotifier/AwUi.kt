@@ -6,9 +6,18 @@ import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 
 object AwUi {
+    // Home and Sentia spacing rhythm, in density-independent pixels.
+    const val CONTROL_GAP = 8
+    const val SECTION_GAP = 12
+    const val PAGE_INSET = 16
+    fun stacked(context:Context, gap:Int=CONTROL_GAP, height:Int=-2)=
+        LinearLayout.LayoutParams(-1,height).apply { topMargin=dp(context,gap) }
+    fun equal(context:Context,index:Int,height:Int=-2,gap:Int=CONTROL_GAP)=
+        LinearLayout.LayoutParams(0,height,1f).apply { if(index>0) marginStart=dp(context,gap) }
     val BORDER get() = if (AppAppearance.dark) 0xFF405069.toInt() else 0xFFCBD3DE.toInt()
     val INK get() = if (AppAppearance.dark) 0xFFE6EDF7.toInt() else 0xFF253348.toInt()
     val SURFACE get() = if (AppAppearance.dark) 0xFF1B2636.toInt() else Color.WHITE
@@ -75,3 +84,4 @@ private class RoundedSurface(private val fill: Int, private val radius: Float, p
     override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter; invalidateSelf() }
     @Deprecated("Deprecated in Android") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
+

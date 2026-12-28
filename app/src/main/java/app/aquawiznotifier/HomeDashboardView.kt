@@ -589,16 +589,23 @@ internal class SummaryHero(ctx:Context):LinearLayout(ctx){
                 orientation=VERTICAL
                 gravity=Gravity.CENTER_VERTICAL
                 val p=AwUi.dp(ctx,14)
-                setPadding(if(i==1)p*2 else p,p,if(i==0)p*2 else p,p)
+                setPadding(if(i==1)p+AwUi.dp(ctx,8) else p,p,if(i==0)p+AwUi.dp(ctx,8) else p,p)
             }
             val ink=if(i==0)AwUi.VALUE else Color.WHITE
-            val caption=AwUi.label(ctx,"",12f,true).apply{setTextColor(if(i==0)AwUi.SECONDARY else Color.WHITE)}
+            val caption=AwUi.label(ctx,"",12f,true).apply{
+                setTextColor(if(i==0)AwUi.SECONDARY else Color.WHITE);maxLines=2
+            }
             val value=AwUi.label(ctx,"",28f,true).apply{
-                setTextColor(ink);setSingleLine(true);gravity=Gravity.CENTER_VERTICAL
+                setTextColor(ink)
+                // Horizontal scrolling makes TextView auto-size measure against an unbounded width.
+                // Measure against the actual half-card width, including the blue diagonal inset.
+                setSingleLine(false);maxLines=2;setHorizontallyScrolling(false)
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                gravity=Gravity.CENTER_VERTICAL
                 setAutoSizeTextTypeUniformWithConfiguration(11,28,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             }
             captions.add(caption);values.add(value)
-            box.addView(caption);box.addView(value,-1,AwUi.dp(ctx,38))
+            box.addView(caption);box.addView(value,AwUi.stacked(ctx,4,AwUi.dp(ctx,(44*ctx.resources.configuration.fontScale.coerceAtLeast(1f)).toInt())))
             addView(box,LayoutParams(0,-2,1f))
         }
     }

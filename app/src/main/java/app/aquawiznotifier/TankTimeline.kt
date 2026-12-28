@@ -31,7 +31,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     private val canvasBody=LinearLayout(host).apply {
         orientation=LinearLayout.VERTICAL
         val pad=AwUi.dp(host,16)
-        setPadding(pad,pad,pad,pad)
+        setPadding(pad,AwUi.dp(host,12),pad,pad)
     }
     fun dashboard():View=ScrollView(host).apply{
         setBackgroundColor(AwUi.HOME_BACKGROUND)
@@ -100,7 +100,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
                 setPadding(dp(15),dp(10),dp(15),dp(10))
                 setOnClickListener{filter=key;paint();applyFilter()}
             }
-            chips.add(chip);controls.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{rightMargin=dp(7)})
+            chips.add(chip);controls.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{if(chips.size>1)marginStart=dp(AwUi.CONTROL_GAP)})
         }
         paint()
         return HorizontalScrollView(host).apply{isHorizontalScrollBarEnabled=false;addView(controls);setPadding(0,0,0,dp(10))}
@@ -121,19 +121,19 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
                     .setPositiveButton("Apply"){_,_->query=input.text.toString().trim();days=listOf(0,1,7,30,90)[range.selectedItemPosition];text=if(query.isEmpty()&&days==0)"Search" else "Filtered";applyFilter()}
                     .setNeutralButton("Clear"){_,_->query="";days=0;text="Search";applyFilter()}.setNegativeButton("Cancel",null).show()
             }
-        })
+        },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(AwUi.CONTROL_GAP)})
         addView(AwUi.button(host,"+ Log",true).apply{textSize=13f;setOnClickListener{
             AlertDialog.Builder(host).setTitle("Add to history").setItems(arrayOf("Dose, maintenance or observation","Water tests & daily supply")){_,which->
                 if(which==0)newEntry() else host.logWaterTest()
             }.show()
-        }})
+        }},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(AwUi.CONTROL_GAP)})
     }
     private fun newEntry(){
         val form=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
         val choices=listOf("Manual dose","Maintenance","Observation")
         val kind=Spinner(host).apply{adapter=ArrayAdapter(host,android.R.layout.simple_spinner_dropdown_item,choices)}
         form.addView(kind)
-        fun field(label:String)=EditText(host).apply{hint=label;form.addView(this)}
+        fun field(label:String)=EditText(host).apply{hint=label;form.addView(this,AwUi.stacked(host))}
         val name=field("Supplement or event")
         val detail=field("Amount and unit, result or notes")
         val fmt=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(java.time.format.ResolverStyle.STRICT)

@@ -338,7 +338,7 @@ class MainActivity : Activity() {
 
         root.addView(AwUi.label(this,"Status",26f,true))
         statusHero=SummaryHero(this)
-        root.addView(statusHero,full())
+        root.addView(statusHero,AwUi.stacked(this,AwUi.SECTION_GAP))
 
         status = AwUi.label(this,"",13f).apply {
             background=AwUi.surface(this@MainActivity,radius=18)
@@ -348,7 +348,7 @@ class MainActivity : Activity() {
             isVerticalScrollBarEnabled = true
         }
         root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)).apply {
-            topMargin = dp(8)
+            topMargin = dp(AwUi.SECTION_GAP)
         })
 
         val checkNow = AwUi.button(this,"Check now",true).apply {
@@ -365,7 +365,7 @@ class MainActivity : Activity() {
                 updateStatus()
             }
         }
-        root.addView(checkNow, full())
+        root.addView(checkNow, AwUi.stacked(this,AwUi.SECTION_GAP))
         return scroll
     }
 
@@ -380,14 +380,14 @@ class MainActivity : Activity() {
         }
         timeline=TankTimeline(this,store,historySummary,historyAdapter)
         root.addView(timeline.toolbar(),full())
-        root.addView(historySummary,full().apply{bottomMargin=dp(6)})
+        root.addView(historySummary,AwUi.stacked(this,AwUi.SECTION_GAP))
         val syncStatus=AwUi.label(this,TankSync.historyStatus(this,store),12f).apply { setTextColor(AwUi.MUTED) }
         val syncNow=AwUi.button(this,"Sync Now").apply { textSize=12f }
         root.addView(LinearLayout(this).apply {
             gravity=android.view.Gravity.CENTER_VERTICAL
-            addView(syncStatus,LinearLayout.LayoutParams(0,-2,1f))
+            addView(syncStatus,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(AwUi.CONTROL_GAP)})
             addView(syncNow,LinearLayout.LayoutParams(-2,-2))
-        },full().apply { bottomMargin=dp(8) })
+        },AwUi.stacked(this,AwUi.SECTION_GAP))
         syncNow.setOnClickListener {
             syncNow.isEnabled=false
             syncStatus.text="Downloading shared history…"
@@ -399,7 +399,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        root.addView(timeline.controls(),full())
+        root.addView(timeline.controls(),AwUi.stacked(this,AwUi.SECTION_GAP))
         historyList = ListView(this).apply {
             adapter = timeline; divider=android.graphics.drawable.ColorDrawable(AwUi.BORDER); dividerHeight = dp(1); selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             background = AwUi.surface(this@MainActivity, radius = 14, border = false); clipToOutline = true
@@ -449,9 +449,9 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this)
         val root = verticalRoot().apply { setBackgroundColor(AwUi.HOME_BACKGROUND) }
         scroll.addView(root)
-        root.addView(AwUi.label(this, "Config", 26f, true),full())
+        root.addView(AwUi.label(this, "Config", 26f, true))
         configHero=SummaryHero(this)
-        root.addView(configHero,full())
+        root.addView(configHero,AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val account = sectionCard("AquaWiz connection")
         connectionState = AwUi.label(this, "", 16f, true)
@@ -486,12 +486,12 @@ class MainActivity : Activity() {
             setOnClickListener { settingsVisible(settings.visibility != View.VISIBLE) }
         }, full())
         account.addView(settings, full())
-        root.addView(account, full().apply { bottomMargin = dp(12) })
+        root.addView(account, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val integrations = sectionCard("Optional integrations")
         reef.configure(integrations)
         sentia.configure(integrations)
-        root.addView(integrations, full().apply { bottomMargin = dp(12) })
+        root.addView(integrations, AwUi.stacked(this,AwUi.SECTION_GAP))
         val appearance = sectionCard("Appearance")
         appearance.addView(AwUi.label(this, "Choose a fixed theme or follow your phone's dark mode setting.", 12f), full())
         val appearanceModes = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
@@ -509,7 +509,7 @@ class MainActivity : Activity() {
             }, full())
         }
         appearance.addView(appearanceModes, full())
-        root.addView(appearance, full().apply { bottomMargin = dp(12) })
+        root.addView(appearance, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val notifications = sectionCard("Notification details")
         notifications.addView(AwUi.label(this, "KH and pH are always included. Choose additional values.", 12f), full())
@@ -519,7 +519,7 @@ class MainActivity : Activity() {
         notifications.addView(phOpenAirCheck, full()); notifications.addView(deltaPhCheck, full()); notifications.addView(doseCheck, full())
         reef.notificationOptions(notifications)
         notifications.addView(AwUi.button(this, "Test notification").apply { setOnClickListener { Notifier.test(this@MainActivity) } }, full())
-        root.addView(notifications, full().apply { bottomMargin = dp(12) })
+        root.addView(notifications, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val actions = sectionCard("App")
         actions.addView(AwUi.label(this, "Version " + BuildConfig.VERSION_NAME, 12f), full())
@@ -547,7 +547,7 @@ class MainActivity : Activity() {
                 toast("Stopped"); showSection("config"); updateStatus()
             }
         }, full())
-        root.addView(actions, full())
+        root.addView(actions, AwUi.stacked(this,AwUi.SECTION_GAP))
         root.addView(textView("Made by Biff0rz · Reef2Reef: https://www.reef2reef.com/members/biff0rz.154703/", 11f).apply {
             autoLinkMask = Linkify.WEB_URLS; movementMethod = LinkMovementMethod.getInstance(); linksClickable = true
         }, full())
@@ -822,7 +822,7 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply {
-        topMargin = dp(6)
+        topMargin = dp(AwUi.CONTROL_GAP)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
