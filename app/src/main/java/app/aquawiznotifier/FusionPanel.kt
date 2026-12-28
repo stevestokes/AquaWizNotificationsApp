@@ -149,5 +149,17 @@ internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measuremen
     val plot=ReefPlot(context,listOf(trace{it.kh},trace{it.trident?.alk},manual),days.map{it.toString().takeLast(5)},lanes,::select)
     addView(plot,-1,AwUi.dp(context,225))
     line("Last reading each day · larger dots mean more activity. Tap a day for details (ET).")
+    val controls=LinearLayout(context)
+    listOf("Previous day" to -1,"Next day" to 1).forEach{(title,delta)->
+        controls.addView(AwUi.button(context,title).apply{
+            textSize=12f
+            setOnClickListener{
+                plot.selected=(plot.selected+delta).coerceIn(days.indices)
+                plot.invalidate()
+                select(plot.selected)
+            }
+        },LinearLayout.LayoutParams(0,-2,1f))
+    }
+    addView(controls)
     addView(details);select(n-1)
 }
