@@ -374,7 +374,25 @@ class MainActivity : Activity() {
         }
         timeline=TankTimeline(this,store,historySummary,historyAdapter)
         root.addView(timeline.toolbar(),full())
-        root.addView(historySummary,full().apply{bottomMargin=dp(10)})
+        root.addView(historySummary,full().apply{bottomMargin=dp(6)})
+        val syncStatus=AwUi.label(this,TankSync.historyStatus(this,store),12f).apply { setTextColor(AwUi.MUTED) }
+        val syncNow=AwUi.button(this,"Sync Now").apply { textSize=12f }
+        root.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(syncStatus,LinearLayout.LayoutParams(0,-2,1f))
+            addView(syncNow,LinearLayout.LayoutParams(-2,-2))
+        },full().apply { bottomMargin=dp(8) })
+        syncNow.setOnClickListener {
+            syncNow.isEnabled=false
+            syncStatus.text="Downloading shared history…"
+            TankSync.downloadHistory(this,store) { message ->
+                if(!isDestroyed && !isFinishing) {
+                    syncStatus.text=message
+                    syncNow.isEnabled=true
+                    updateHistory()
+                }
+            }
+        }
         root.addView(timeline.controls(),full())
         historyList = ListView(this).apply {
             adapter = timeline; divider=android.graphics.drawable.ColorDrawable(AwUi.BORDER); dividerHeight = dp(1); selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
