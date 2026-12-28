@@ -109,7 +109,7 @@ internal object TankLog {
     fun reef(store:SecureStore)="reef:"+store.deviceKey()+":"+JSONObject(store.reefSession()?:"{}").optString("ref")
     fun sentia(email:String)="sentia:"+email.trim().lowercase()
     fun local(store:SecureStore)="tank:"+store.deviceKey()
-    private fun write(c:Context,scope:String,block:(SQLiteDatabase,(TankEvent)->Unit)->Unit){
+    private fun write(c:Context,scope:String,onComplete:((Boolean)->Unit)?=null,block:(SQLiteDatabase,(TankEvent)->Unit)->Unit){
         val app=c.applicationContext
         executor.execute{
             var dirty=false
@@ -127,10 +127,12 @@ internal object TankLog {
                     }
                     db.setTransactionSuccessful()
                 } finally {db.endTransaction()}
-            }.onSuccess{if(dirty)main.post{changed?.invoke()}}.onFailure{android.util.Log.w("TankLog","Timeline write unavailable")}
+            }.onSuccess{main.post{if(dirty)changed?.invoke();onComplete?.invoke(true)}}.onFailure{android.util.Log.w("TankLog","Timeline write unavailable");main.post{onComplete?.invoke(false)}}
         }
     }
     fun record(c:Context,scope:String,e:TankEvent)=write(c,scope){_,put->put(e)}
+    fun importWebHistory(c:Context,scope:String,events:List<TankEvent>,done:(Boolean)->Unit)=
+        write(c,scope,done){_,put->events.forEach(put)}
     fun report(c:Context,scope:String,r:JSONObject)=write(c,scope){_,put->reefEvents(r).forEach(put)}
     fun pumps(c:Context,email:String,pumps:List<SentiaDoser>,records:Map<String,List<SentiaDose>>,warnings:Map<String,List<String>>){
         val scope=sentia(email)
