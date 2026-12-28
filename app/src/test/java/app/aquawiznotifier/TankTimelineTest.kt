@@ -24,6 +24,17 @@ class TankTimelineTest {
         assertEquals(2,rows.map{it.key}.distinct().size)
         assertEquals(reefEvents(r),reefEvents(r))
     }
+    @Test fun sharedWebManualDosesParseByStableKey(){
+        val row=JSONObject("""{"key":"event:web:pns-probio:2026-12-25","body":{"title":"PNS ProBio","type":"Manual+Dosing","source":"Manual dose","detail":"20 mL · noon is a date-only placeholder","day":"2026-12-25","at":"2026-12-25T17:00:00Z"}}""")
+        val e=webHistoryEvent(row)!!
+        assertEquals("web:pns-probio:2026-12-25",e.key)
+        assertEquals(day,e.date);assertNull(e.at)
+        assertEquals("PNS ProBio",timelineRows(listOf(e),"Dosing","pns",null).single().title)
+        assertEquals(e,webHistoryEvent(row))
+        val body=row.getJSONObject("body");body.put("detail","20 mL at 3 AM").put("at","2026-12-25T08:00:00Z")
+        assertEquals(Instant.parse("2026-12-25T08:00:00Z"),webHistoryEvent(row)!!.at)
+        row.put("key","journal:2026-12-25");assertNull(webHistoryEvent(row))
+    }
     @Test fun manual(){
         val j=JSONObject("""{"2026-12-25":{"Supply":1.4,"NO3":8,"Note":"GFO"}}""")
         val row=timelineRows(journalEvents(j),"Dosing","GFO",null).single()
