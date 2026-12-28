@@ -46,6 +46,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
         setPadding(dp(12), dp(8), dp(12), dp(8))
         addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         addItem("home", "Home", R.drawable.ic_nav_home)
+        addItem("timeline", "Timeline", R.drawable.ic_nav_timeline)
         addItem("history", "History", R.drawable.ic_nav_history)
         addItem("reef", "Reef", android.R.drawable.ic_menu_compass)
         addItem("sentia", "Sentia", R.drawable.ic_nav_sentia)
@@ -62,7 +63,8 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
         }
         val label = AwUi.label(context, name, 11f).apply {
             gravity = Gravity.CENTER
-            maxLines = 2
+            maxLines = 1
+            if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val item = LinearLayout(context).apply {
@@ -169,3 +171,4 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
 
     private fun dp(value: Int) = AwUi.dp(context, value)
 }
+

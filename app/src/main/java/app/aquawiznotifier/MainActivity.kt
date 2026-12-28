@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private var manualRefreshInFlight = false
     private lateinit var statusSection: View
     private lateinit var insights: ReefInsights
+    private lateinit var timelineSection: View
     private lateinit var historySection: View
     private lateinit var configSection: View
     private lateinit var bottomNavigation: BottomNavigationView
@@ -69,7 +70,7 @@ class MainActivity : Activity() {
     private val refreshVisible = Runnable {
         if (observing) when (currentSection) {
             "home" -> homeSection.refreshFromLocal()
-            "history" -> updateHistory()
+            "history", "timeline" -> updateHistory()
             "reef" -> insights.refresh()
             "status" -> updateStatus()
             "config" -> updateConnectionState()
@@ -130,7 +131,7 @@ class MainActivity : Activity() {
         if (checkAppearance()) return
         observing = true
         uiHandler.post(webSync)
-        TankLog.changed={if(observing && currentSection=="history")updateHistory()}
+        TankLog.changed={if(observing && (currentSection=="history" || currentSection=="timeline"))updateHistory()}
         store.observeChanges(changes,true)
         if (::reef.isInitialized) reef.resume()
         if (::sentia.isInitialized) sentia.resume()
@@ -260,7 +261,7 @@ class MainActivity : Activity() {
         }
 
         val content = SwipeNavigationLayout(this) { forward ->
-            val sections = listOf("home", "history", "reef", "sentia", "status", "config").filter { it != "status" || store.showStatusTab() }
+            val sections = listOf("home", "timeline", "history", "reef", "sentia", "status", "config").filter { it != "status" || store.showStatusTab() }
             val next = sections.indexOf(currentSection) + if (forward) 1 else -1
             sections.getOrNull(next)?.let(::showSection)
         }
@@ -273,6 +274,8 @@ class MainActivity : Activity() {
         }
         statusSection = buildStatusSection()
         historySection = buildHistorySection()
+        timelineSection = timeline.dashboard()
+        content.addView(timelineSection, FrameLayout.LayoutParams(-1,-1))
         insights = ReefInsights(this, store)
         content.addView(insights, FrameLayout.LayoutParams(-1,-1))
         content.addView(sentia.page, FrameLayout.LayoutParams(-1,-1))
@@ -290,7 +293,7 @@ class MainActivity : Activity() {
 
     private fun showSection(section: String) {
         val previous = currentSection
-        val views = linkedMapOf("home" to homeRefresh, "history" to historySection, "reef" to insights, "sentia" to sentia.page, "status" to statusSection, "config" to configSection)
+        val views = linkedMapOf("home" to homeRefresh, "timeline" to timelineSection, "history" to historySection, "reef" to insights, "sentia" to sentia.page, "status" to statusSection, "config" to configSection)
         val incoming = views[section] ?: return
         val outgoing = views[previous]
         val contentWidth = (incoming.parent as? View)?.width ?: 0
@@ -322,7 +325,8 @@ class MainActivity : Activity() {
         if (section == "config") updateConnectionState()
         if (section == "home") homeSection.onShown()
         if (section == "status") updateStatus()
-        if (section == "history") updateHistory()
+        timeline.visible = section == "timeline"
+        if (section == "history" || timeline.visible) updateHistory()
     }
 
     private fun buildStatusSection(): View {
@@ -591,7 +595,7 @@ class MainActivity : Activity() {
     private fun selectInitialSection(restoredSection: String? = null) {
         val configured = store.session()?.accessToken?.isNotBlank() == true && !store.selectedDevice().isNullOrBlank()
         val restored = restoredSection?.takeIf {
-            it in listOf("home", "history", "reef", "sentia", "config") || (it == "status" && store.showStatusTab())
+            it in listOf("home", "timeline", "history", "reef", "sentia", "config") || (it == "status" && store.showStatusTab())
         }
         showSection(if (configured && !store.authPaused()) restored ?: "home" else "config")
     }
@@ -821,3 +825,4 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
+

@@ -26,6 +26,17 @@ internal fun timelineRows(items:List<TankEvent>,filter:String,query:String,from:
 
 internal class TankTimeline(private val host:MainActivity,private val store:SecureStore,
     private val summary:TextView,private val legacy:HistoryAdapter):BaseAdapter(){
+    var visible=false
+    private val viewState=ReefViewState()
+    private val canvasBody=LinearLayout(host).apply {
+        orientation=LinearLayout.VERTICAL
+        val pad=AwUi.dp(host,16)
+        setPadding(pad,pad,pad,pad)
+    }
+    fun dashboard():View=ScrollView(host).apply{
+        setBackgroundColor(AwUi.HOME_BACKGROUND)
+        addView(canvasBody)
+    }
     private var source=emptyList<TankEvent>()
     private var rows=emptyList<TankEvent>()
     private var filter="All"
@@ -57,6 +68,12 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
                 }
             }
             source=events+local
+            if(visible){
+                val serial=store.deviceKey()
+                canvasBody.reefMap(source,list.filter{it.first.equals(serial,true)}.map{it.second},viewState,error){event->
+                    openEvent(event,::refresh)
+                }
+            }
             applyFilter()
         }
     }
@@ -90,15 +107,6 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     fun toolbar()=LinearLayout(host).apply{
         gravity=Gravity.CENTER_VERTICAL
         addView(AwUi.label(host,"History",24f,true),LinearLayout.LayoutParams(0,-2,1f))
-        addView(AwUi.button(host,"Timeline").apply{
-            textSize=12f
-            setOnClickListener{
-                val layout=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))}
-                val serial=store.deviceKey()
-                layout.reefMap(source,store.measurementHistory().filter{it.first.equals(serial,true)}.map{it.second})
-                AlertDialog.Builder(host).setTitle("Reef timeline").setView(ScrollView(host).apply{addView(layout)}).setPositiveButton("Close",null).show()
-            }
-        })
         addView(AwUi.button(host,"Search").apply{
             textSize=13f
             setOnClickListener{
@@ -148,10 +156,12 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     override fun getItemId(position:Int)=position.toLong()
     private fun index(e:TankEvent)=e.key.removePrefix("local:").toIntOrNull()
     fun open(pos:Int,updated:()->Unit){
-        val e=rows[pos]
+        openEvent(rows[pos],updated)
+    }
+    private fun openEvent(e:TankEvent,updated:()->Unit){
         val index=index(e)
         if(index!=null){
-            val (serial,m)=legacy.measurementAt(index)?:return
+            val (serial,m)=legacy.measurementAt(index)?:run{AlertDialog.Builder(host).setMessage(e.title+"\n"+e.detail).setPositiveButton("Done",null).show();return}
             MeasurementNoteDialog(host,serial,m,store,updated).show()
         }else AlertDialog.Builder(host).setTitle(e.title).setMessage(e.source+"\n"+stamp(e)+"\n\n"+e.detail).setPositiveButton("Done",null).show()
     }
