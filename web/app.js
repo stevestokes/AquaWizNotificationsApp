@@ -42,7 +42,7 @@ function account(provider,remove){
  else $('#problem').textContent=state==='waiting'?'Please wait 90 seconds and retry.':state==='reconnect'?'Sign-in rejected. Verify the account and controller.':'Unable to verify. Check the connection and try again.'
  }
 }
-const sections=['Overview','History','Dosing','Intelligence','Equipment','Chemistry','Maintenance','Settings']
+const sections=['Overview','Timeline','History','Dosing','Intelligence','Equipment','Chemistry','Maintenance','Settings']
 const metrics={ph:['Display pH',''],alk_dkh:['Trident alk','dKH'],reactor_ph:['Reactor pH',''],display_temp_f:['Display temp','°F'],ca_ppm:['Calcium','ppm'],mg_ppm:['Magnesium','ppm'],orp_mv:['ORP','mV'],salt_raw:['Salt probe','raw'],aw:['AquaWiz alk','dKH']}
 const options=(xs,v)=>xs.map(x=>'<option '+(x===v?'selected':'')+'>'+esc(x)+'</option>').join('')
 const row=(name,detail,label='',action='')=>'<div class="item"><div><div class="tag">'+esc(label)+'</div><h3>'+esc(name)+'</h3><p>'+esc(detail)+'</p></div>'+action+'</div>'
@@ -191,7 +191,7 @@ function feed(){
  const results=timeline().filter(x=>(filter==='All'||x.cat.includes(filter))&&[x.t,x.title,x.detail,x.cat].join(' ').toLowerCase().includes(query.toLowerCase()))
  return results.slice(0,show).map(x=>row(x.title,x.detail,(x.t.length===10?x.t+' · Day only':date(x.t))+' · '+x.cat,x.action)).join('')+(results.length>show?btn('Load more','more'):'')||'<p>No matching history.</p>'
 }
-let spanDays=7,focusDay='',analyte='Alk'
+let tagFilter="All",spanDays=7,focusDay='',analyte='Alk'
 const reefDay=v=>String(v).length===10&&String(v).includes('-')?v:new Date(v).toLocaleDateString('sv-SE',{timeZone:'America/Detroit'})
 const backDay=n=>new Date(Date.parse(day())-n*86400000).toISOString().slice(0,10)
 const swatches=['#54e2c5','#9bbcff','#ffd079','#ff939f']
@@ -236,12 +236,21 @@ function reefMap(){
  const daily=new Map((report.days||[]).map(d=>[d.d,d.alk]))
  const trace=m=>ds.flatMap((d,i)=>Number.isFinite(+m.get(d))&&m.get(d)!=null?[[i,+m.get(d),d]]:[])
  const manual=(report.fusion?.points||[]).filter(p=>p.k==='Alk'&&buckets.has(p.d)).map(p=>[ds.indexOf(p.d),p.v,p.d]).reverse()
- const activity=[['Tests',/Readings|Manual/],['Doses',/Dos/],['Notes',/Manual|Note|Maintenance/],['Reef',/Reef|Alert/]].map(([title,re])=>[title,ds.map(d=>buckets.get(d).filter(e=>re.test(e.cat)).length)])
- const events=buckets.get(focusDay)
- const summary=[['AquaWiz',aw.get(focusDay)],['Trident',daily.get(focusDay)],['Manual',manual.findLast(a=>ds[a[0]]===focusDay)?.[1]]].filter(([,v])=>v!=null).map(([k,v])=>k+' '+esc(v)).join(' · ')
- return '<article class="reefmap"><div class="between"><h2>Reef timeline</h2><div>'+[7,14,30].map(n=>'<button data-span="'+n+'" aria-pressed="'+(spanDays===n)+'">'+n+'d</button>').join('')+'</div><p>Last recorded alkalinity each day · dKH</p><div class="reefkey">● AquaWiz　<span>● Trident</span>　<b>● Manual</b></div>'+
- strips([trace(aw),trace(daily),manual],ds,activity)+'<small>Larger dots mean more activity. Select a day to see the log.</small><div class="between"><button data-focus="'+ds[Math.max(0,ds.indexOf(focusDay)-1)]+'" aria-label="Previous day">‹</button><strong>'+focusDay+' · '+events.length+' events</strong><button data-focus="'+ds[Math.min(ds.length-1,ds.indexOf(focusDay)+1)]+'" aria-label="Next day">›</button></div>'+
- (summary?'<p>'+summary+' dKH</p>':'')+events.slice(0,4).map(e=>row(e.title,e.detail,e.t.length===10?'Day only':date(e.t))).join('')+(events.length>4?'<details><summary>See '+(events.length-4)+' more</summary>'+events.slice(4).map(e=>row(e.title,e.detail,e.t.length===10?'Day only':date(e.t))).join('')+'</details>':'')+'</article>'
+ const activity=[['Tests',/Readings/],['Doses',/Dos/],['Manual',/Manual|Note|Maintenance/],['Reef',/Reef|Alert/]].map(([title,re])=>[title,ds.map(d=>buckets.get(d).filter(e=>re.test(e.cat)).length)])
+ const events=buckets.get(focusDay),i=ds.indexOf(focusDay)
+ const series=[['AquaWiz',aw.get(focusDay)],['Trident',daily.get(focusDay)],['Manual',manual.findLast(a=>a[0]===i)?.[1]]]
+ const dayName=new Date(focusDay+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'America/Detroit',weekday:'short',month:'short',day:'numeric'})
+ const hero='<article class="dayHero"><div class="between"><h2>'+dayName+'</h2><b>'+events.length+' events</b></div><div class="trio">'+series.map(([k,v],j)=>'<div><span style="color:'+swatches[j]+'">'+k+'</span><strong>'+(v!=null&&Number.isFinite(+v)?(+v).toFixed(2):'—')+'</strong></div>').join('')+'</div><div>Last alkalinity reading · dKH</div></article>'
+ const rangeBar='<div class="between"><h2>Alkalinity · dKH</h2><div>'+[7,14,30].map(n=>'<button data-span="'+n+'" aria-pressed="'+(spanDays===n)+'">'+n+'d</button>').join('')+'</div></div>'
+ const controls='<div class="between navday"><button data-focus="'+ds[Math.max(0,i-1)]+'" '+(!i?'disabled':'')+'>‹ Previous day</button><strong>'+dayName+'</strong><button data-focus="'+ds[Math.min(ds.length-1,i+1)]+'" '+(i===ds.length-1?'disabled':'')+'>Next day ›</button></div>'
+ const chartCard='<article class="track">'+rangeBar+'<div class="reefkey">● AquaWiz　<span>● Trident</span>　<b>● Manual</b></div>'+strips([trace(aw),trace(daily),manual],ds,activity)+'<small>Larger dots mean more activity. Select a day to see its events.</small>'+controls+'</article>'
+ const counts=activity.map(([,values])=>values[i]),max=Math.max(1,...counts)
+ const bars=['Readings','Dosing','Manual','Reef'].map((key,j)=>'<button class="barTag" aria-pressed="'+(tagFilter===key)+'" data-lane="'+(tagFilter===key?'All':key)+'">'+key+'<span><i style="width:'+100*counts[j]/max+'%;background:'+['#3688e7','#109784','#de962f','#dc6471'][j]+'"></i></span><b>'+counts[j]+'</b></button>').join('')
+ const mix='<article class="mix"><h2>Activity</h2>'+bars+'<small>Filter by tapping a bar. An event can have several tags.</small></article>'
+ const matches=events.filter(e=>tagFilter==='All'||String(e.cat).includes(tagFilter)||tagFilter==='Reef'&&/Alert/.test(e.cat)||tagFilter==='Manual'&&/Note|Maintenance/.test(e.cat))
+ const toolbar='<div class="between"><h2>'+dayName+' · '+matches.length+' events</h2><div>'+['All','Alerts','Dosing','Readings','Manual','Reef'].map(k=>'<button data-lane="'+k+'" aria-pressed="'+(tagFilter===k)+'">'+k+'</button>').join('')+'</div></div>'
+ const eventCards=matches.map(e=>'<details class="entry"><summary><small>'+esc(e.t.length===10?'Day only':new Date(e.t).toLocaleTimeString('en-US',{timeZone:'America/Detroit',hour:'numeric',minute:'2-digit'})+' ET')+' · '+esc(e.cat)+'</small><strong>'+esc(e.title)+'</strong></summary><p>'+esc(e.detail||'No additional notes')+'</p>'+e.action+'</details>').join('')
+ return '<section class="reefmap"><div class="board">'+hero+chartCard+mix+'</div><article>'+toolbar+(eventCards||'<p>No matching events this day.</p>')+'</article></section>'
 }
 function syncHealth(){
  const f=report.fusion||{},h=f.health
@@ -277,8 +286,9 @@ function render(){
  const check=report.check||{}
  const monitor='<article><div class="between"><h2>Reef Intelligence</h2><b class="'+(open.length?'danger':'ok')+'">'+open.length+' open</b></div><p>'+esc(check.reactor)+'</p><p>'+esc(check.power)+'</p><small>Last evaluation · '+(check.at?date(check.at):'Unavailable')+'</small>'+ (open.length?alerts(open):'')+'</article>'
  let html=''
- if(tab==='Overview')html=stats+reefMap()+chart()+monitor+'<article><div class="between"><h2>Recent activity</h2>'+btn('Full timeline','history')+'</div>'+timeline().slice(0,5).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t))).join('')+'</article>'
- if(tab==='History')html=reefMap()+'<div class="row filters"><input id="search" type="search" placeholder="Search tank history" value="'+esc(query)+'"><select id="filter" aria-label="Filter">'+options(['All','Alerts','Dosing','Readings','Manual','Reef'],filter)+'</select></div><article id="feed">'+feed()+'</article>'
+ if(tab==='Overview')html=stats+chart()+monitor+'<article><div class="between"><h2>Recent activity</h2>'+'<button data-tab="Timeline">Timeline</button>'+'</div>'+timeline().slice(0,5).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t))).join('')+'</article>'
+ if(tab==='Timeline')html=reefMap()
+ if(tab==='History')html='<div class="row filters"><input id="search" type="search" placeholder="Search tank history" value="'+esc(query)+'"><select id="filter" aria-label="Filter">'+options(['All','Alerts','Dosing','Readings','Manual','Reef'],filter)+'</select></div><article id="feed">'+feed()+'</article>'
  if(tab==='Chemistry')html=manualTests()+stats+chart()+'<div class="grid">'+['ca_ppm','mg_ppm','reactor_ph','salt_raw','orp_mv'].map(k=>stat(metrics[k][0],s[k],metrics[k][1])).join('')+'</div><article><div class="between"><h2>Water tests</h2>'+btn('Log tests','journal',day())+'</div>'+entries('journal').sort((a,b)=>b[0].localeCompare(a[0])).map(([d,b])=>row(d,Object.entries(b).map(([k,v])=>k+' '+v).join(' · '),'',btn('Edit','journal',d))).join('')+'</article>'
  if(tab==='Intelligence')html=monitor+manualTests()+'<article><h2>Daily reviews</h2>'+entries('event').filter(([k])=>k.startsWith('review:')).reverse().slice(0,14).map(([,v])=>row(v.day,v.detail)).join('')+'<p class="note">Reviews sync when Reef Intelligence runs on Android.</p></article><article><h2>Resolved incidents</h2>'+alerts(inc.filter(i=>i.closed_at))+'</article>'
  if(tab==='Dosing'){
@@ -328,10 +338,11 @@ dialog.onclose=()=>{$('#fields').replaceChildren();$('#save').textContent='Save'
 $('#cancel').onclick=()=>dialog.close()
 $('#add').onclick=()=>edit('new')
 document.addEventListener('click',e=>{
+ if(e.target.dataset.lane){tagFilter=e.target.dataset.lane;render();return}
  const {span,focus,analyte:k}=e.target.dataset
  if(span||focus||k){if(span)spanDays=+span;if(focus)focusDay=focus;if(k)analyte=k;render();return}
  const graph=e.target.closest?.('.reefmap .ocean')
- if(graph&&['Overview','History'].includes(tab)){
+ if(graph&&tab==='Timeline'){
   const box=graph.getBoundingClientRect(),x=(e.clientX-box.left)/box.width*620
   if(x>=72&&x<610){focusDay=backDay(spanDays-1-Math.floor((x-72)*spanDays/538));render()}
   return

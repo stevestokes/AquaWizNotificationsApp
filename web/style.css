@@ -20,3 +20,20 @@
 .amount small:last-child{margin-top:auto}
 @media(max-width:480px){.pumpGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.amount{padding:10px 5px;font-size:12px}.amount button{padding:7px 2px}.atom{padding:7px 8px 12px}.atom strong{font-size:44px}.atom h2{font-size:14px}}
 .reefmap button{padding:9px 12px;background:#e6eff3;color:#134054;margin:3px 3px 4px 0}.reefmap button[aria-pressed=true]{background:#087e77;color:white}.ocean,.reefkey{background:linear-gradient(116deg,#102e43,#0d2438);color:#54e2c5}.reefkey{border-radius:16px 16px 0 0;padding:14px 14px 3px;font-size:13px;font-weight:650}.reefkey span{color:#9bbcff}.reefkey b{color:#ffd079}.ocean{border-radius:0 0 16px 16px;margin-bottom:9px}.ocean svg{width:100%;display:block;font:14px system-ui;cursor:crosshair}.reefmap summary{cursor:pointer;color:#087e77}.refs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.refs div{background:#edf6f7;border-radius:12px;flex:1;min-width:104px;padding:12px}.refs strong{display:block;font-size:21px}.reefmap h2{margin:12px 0}.reefmap small{color:#506776}@media(max-width:580px){.ocean svg{font-size:17px}.reefkey{font-size:11px}.reefmap button{padding:9px}.reefmap .between{flex-wrap:wrap}}
+.board{display:grid;grid-template-columns:minmax(240px,1fr) minmax(0,2fr);gap:16px;margin-bottom:16px}
+.board article{margin:0}
+.board .dayHero{background:radial-gradient(ellipse at 100% 0,#176775,transparent 75%),#0b354c;color:#cae5ec;border:none;font-size:13px;display:flex;flex-direction:column;justify-content:center}
+.dayHero h2,.trio strong{color:white}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.trio strong{display:block;font-size:clamp(21px,2.2vw,34px);letter-spacing:-.03em}
+.board .track{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;justify-content:center}
+.board .barTag{background:transparent;color:#264859;display:grid;grid-template-columns:76px 1fr 36px;text-align:left;align-items:center;width:100%;padding:9px 6px;font-size:14px;margin:0}
+.barTag b{text-align:right}.barTag span,.barTag i{display:block;height:9px;border-radius:8px;background:#e8f0f6}
+.navday{margin-top:10px;font-size:14px}
+.entry{border-top:1px solid #e1eaf0;padding:13px 0}
+.entry summary{list-style:none}.entry summary:after{content:'+';float:right;margin-top:-25px;font-size:18px}
+.entry[open] summary:after{content:'−'}.entry summary strong{display:block;margin-right:24px;color:#123144}
+.entry p{white-space:pre-line;margin:8px 0}
+@media(min-width:801px){aside{overflow:auto}nav{margin:20px 0}}
+@media(max-width:1140px){.board{display:flex;flex-direction:column;gap:12px}.trio strong{font-size:28px}}
+@media(max-width:500px){.navday strong{display:none}.navday button{flex:1}.reefmap .between button{font-size:13px}}
