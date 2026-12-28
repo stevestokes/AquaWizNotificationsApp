@@ -43,7 +43,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
     private var animatedWidth: Int? = null
 
     init {
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setPadding(dp(6), dp(8), dp(6), dp(8))
         addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         addItem("home", "Home", R.drawable.ic_nav_home)
         addItem("timeline", "Timeline", R.drawable.ic_nav_timeline)
@@ -93,7 +93,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
             })
         }
         pill.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            setMargins(dp(2), 0, dp(2), 0)
+            setMargins(dp(1), 0, dp(1), 0)
         })
         items[section] = Item(section, item, icon, label)
     }
@@ -145,12 +145,12 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
     }
     override fun onDetachedFromWindow() { resizeAnimator?.cancel(); animatedWidth = null; super.onDetachedFromWindow() }
 
-    private fun desiredWidth(count: Int) = dp((60 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
+    private fun desiredWidth(count: Int) = dp((52 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
 
     fun setBottomInset(inset: Int) {
         if (bottomInset == inset) return
         bottomInset = inset
-        setPadding(dp(12), dp(8), dp(12), dp(8) + inset)
+        setPadding(dp(6), dp(8), dp(6), dp(8) + inset)
         invalidate()
     }
 

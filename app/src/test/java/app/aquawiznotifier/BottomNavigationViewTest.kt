@@ -32,6 +32,22 @@ class BottomNavigationViewTest {
         assertEquals("Home", item(nav, "home").contentDescription)
     }
 
+    @Test fun timelineAndHistoryAreIndependentDestinations() {
+        lateinit var nav: BottomNavigationView
+        nav = BottomNavigationView(context, false) { nav.select(it) }
+        measure(nav)
+        val timeline = item(nav, "timeline")
+        val history = item(nav, "history")
+        assertEquals("Timeline", timeline.contentDescription)
+        assertTrue(timeline.width >= AwUi.dp(context,48))
+        timeline.performClick()
+        assertTrue(timeline.isSelected)
+        assertFalse(history.isSelected)
+        history.performClick()
+        assertTrue(history.isSelected)
+        assertFalse(timeline.isSelected)
+    }
+
     @Test fun tappingHistorySelectsItAndClearsPreviousSelection() {
         var destination: String? = null
         lateinit var nav: BottomNavigationView
@@ -68,7 +84,7 @@ class BottomNavigationViewTest {
         val dock = item(nav, "home").parent as View
         assertTrue(dock.left >= nav.paddingLeft)
         assertTrue(dock.right <= nav.width - nav.paddingRight)
-        for (section in listOf("home", "history", "status", "config")) {
+        for (section in listOf("home", "timeline", "history", "status", "config")) {
             val view = item(nav, section)
             assertTrue(view.width > 0)
             assertTrue(view.right <= dock.width)
@@ -84,3 +100,4 @@ class BottomNavigationViewTest {
         assertEquals(initialHeight + inset, nav.measuredHeight)
     }
 }
+
