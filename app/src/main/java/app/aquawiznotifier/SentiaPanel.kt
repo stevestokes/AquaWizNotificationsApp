@@ -93,7 +93,7 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
             val pad=dp(16); setPadding(pad,pad,pad,dp(8))
             addView(LinearLayout(host).apply {
                 orientation=LinearLayout.VERTICAL
-                addView(AwUi.label(host,"Sentia",28f,true))
+                addView(AwUi.label(host,"Sentia",26f,true))
                 addView(connectionLabel)
             },LinearLayout.LayoutParams(0,-2,1f))
             addView(refresh,LinearLayout.LayoutParams(-2,-2))
@@ -263,9 +263,8 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
     private fun fmt(value: Double?) = value?.let { String.format(Locale.getDefault(),"%.1f",it) } ?: "—"
     private fun muted(value: String, size: Float=12f) = AwUi.label(host,value,size).apply { setTextColor(AwUi.MUTED) }
     private fun LinearLayout.space(n: Int=8) = addView(View(host),LinearLayout.LayoutParams(1,dp(n)))
-    private fun panel(): LinearLayout = LinearLayout(host).apply {
+    private fun panel(): LinearLayout = HeroCardLayout(host).apply {
         orientation=LinearLayout.VERTICAL
-        background=AwUi.surface(host)
         val p=dp(14); setPadding(p,p,p,p)
     }
     private fun addPanel(parent: LinearLayout, child: View) {
@@ -342,12 +341,11 @@ internal class SentiaPanel(private val host: Activity, private val store: Secure
         val selected=dosers.filter { aquarium==null || it.tank==aquarium }
         val warningCount=selected.count { notices(it).isNotEmpty() }
         val lowCount=selected.count { it.warning!=null }
+        addPanel(body,SummaryHero(host).apply{show("Active pumps","${selected.count{it.active}} / ${selected.size}","Needs review",warningCount.toString())})
         addPanel(body,panel().apply {
             addView(AwUi.label(host,aquarium ?: if(tanks.size==1) tanks.single() else "All aquariums",19f,true))
             space(10)
-            addView(metricRow(metric("Active pumps","${selected.count { it.active }}/${selected.size}"),
-                metric("Refill warnings","$lowCount",if(lowCount>0) AwUi.WARNING else AwUi.SUCCESS),
-                metric("Needs review","$warningCount",if(warningCount>0) AwUi.WARNING else AwUi.SUCCESS)))
+            addView(muted("Refill warnings · $lowCount"))
             if(tanks.size>1) {
                 space(12)
                 addView(AwUi.button(host,"Choose aquarium · "+(aquarium ?: "All")).apply { setOnClickListener {
@@ -889,3 +887,4 @@ private class SentiaDosingTrendChart(
     }
     override fun performClick(): Boolean { super.performClick(); return true }
 }
+

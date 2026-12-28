@@ -186,7 +186,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     }
     private fun buildSummary() {
         val hero = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL; background = DiagonalHero()
+            orientation = LinearLayout.HORIZONTAL; background = DiagonalHero(context)
             clipToOutline = true; setPadding(dp(1), dp(1), dp(1), dp(1))
         }
         val kh = ShimmerLayout(context).apply { readingPanels.add(this)
@@ -557,7 +557,10 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     private fun fullHeight(height: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
     private fun full() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private inner class DiagonalHero : Drawable() {
+}
+
+private class DiagonalHero(private val ctx:Context) : Drawable() {
+        private fun dp(v:Int)=AwUi.dp(ctx,v)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(canvas: Canvas) {
             val box = RectF(bounds)
@@ -567,11 +570,39 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
             val diagonal = Path().apply { moveTo(box.width() * 0.57f, 0f); lineTo(box.width(), 0f); lineTo(box.width(), box.height()); lineTo(box.width() * 0.43f, box.height()); close() }
             canvas.drawPath(diagonal, paint); canvas.restore()
             paint.shader = null
-            AwUi.drawBorder(canvas, box, dp(24).toFloat(), resources.displayMetrics.density)
+            AwUi.drawBorder(canvas, box, dp(24).toFloat(), ctx.resources.displayMetrics.density)
         }
         override fun setAlpha(alpha: Int) { paint.alpha = alpha }
         override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
         @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
         override fun getOutline(outline: android.graphics.Outline) { outline.setRoundRect(bounds, dp(24).toFloat()) }
+    }
+
+internal class SummaryHero(ctx:Context):LinearLayout(ctx){
+    private val values=mutableListOf<TextView>()
+    private val captions=mutableListOf<TextView>()
+    init {
+        background=DiagonalHero(ctx)
+        orientation=HORIZONTAL
+        for(i in 0..1){
+            val box=LinearLayout(ctx).apply{
+                orientation=VERTICAL
+                gravity=Gravity.CENTER_VERTICAL
+                val p=AwUi.dp(ctx,14)
+                setPadding(if(i==1)p*2 else p,p,if(i==0)p*2 else p,p)
+            }
+            val ink=if(i==0)AwUi.VALUE else Color.WHITE
+            val caption=AwUi.label(ctx,"",12f,true).apply{setTextColor(if(i==0)AwUi.SECONDARY else Color.WHITE)}
+            val value=AwUi.label(ctx,"",28f,true).apply{
+                setTextColor(ink);setSingleLine(true);gravity=Gravity.CENTER_VERTICAL
+                setAutoSizeTextTypeUniformWithConfiguration(11,28,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
+            captions.add(caption);values.add(value)
+            box.addView(caption);box.addView(value,-1,AwUi.dp(ctx,38))
+            addView(box,LayoutParams(0,-2,1f))
+        }
+    }
+    fun show(a:String,x:String,b:String,y:String){
+        captions[0].text=a;values[0].text=x;captions[1].text=b;values[1].text=y
     }
 }

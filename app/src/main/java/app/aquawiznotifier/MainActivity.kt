@@ -55,7 +55,9 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var historyList: ListView
-    private lateinit var historySummary: TextView
+    private lateinit var historySummary: SummaryHero
+    private lateinit var statusHero: SummaryHero
+    private lateinit var configHero: SummaryHero
     private lateinit var connectionState: TextView
     private lateinit var connectionDetails: TextView
     private lateinit var historyAdapter: HistoryAdapter
@@ -334,11 +336,12 @@ class MainActivity : Activity() {
         val root = verticalRoot()
         scroll.addView(root)
 
-        root.addView(textView("AquaWiz Notifier", 26f))
-        root.addView(textView("Status", 20f))
-        root.addView(textView("Live monitoring state and recent activity.", 14f))
+        root.addView(AwUi.label(this,"Status",26f,true))
+        statusHero=SummaryHero(this)
+        root.addView(statusHero,full())
 
-        status = textView("", 13f).apply {
+        status = AwUi.label(this,"",13f).apply {
+            background=AwUi.surface(this@MainActivity,radius=18)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setTextIsSelectable(true)
             movementMethod = ScrollingMovementMethod.getInstance()
@@ -348,8 +351,7 @@ class MainActivity : Activity() {
             topMargin = dp(8)
         })
 
-        val checkNow = Button(this).apply {
-            text = "Check now"
+        val checkNow = AwUi.button(this,"Check now",true).apply {
             setOnClickListener {
                 if (store.authPaused()) {
                     toast("Monitoring is paused after an AquaWiz session conflict")
@@ -368,9 +370,9 @@ class MainActivity : Activity() {
     }
 
     private fun buildHistorySection(): View {
-        val root = verticalRoot().apply { setBackgroundColor(AwUi.BACKGROUND) }
+        val root = verticalRoot().apply { setBackgroundColor(AwUi.HOME_BACKGROUND) }
         
-        historySummary = AwUi.label(this, "", 12f).apply { setTextColor(AwUi.MUTED) }
+        historySummary = SummaryHero(this)
         
         historyAdapter = HistoryAdapter(this, store) {
             updateHistory()
@@ -445,9 +447,11 @@ class MainActivity : Activity() {
 
     private fun buildConfigSection(): View {
         val scroll = ScrollView(this)
-        val root = verticalRoot().apply { setBackgroundColor(AwUi.BACKGROUND) }
+        val root = verticalRoot().apply { setBackgroundColor(AwUi.HOME_BACKGROUND) }
         scroll.addView(root)
-        root.addView(AwUi.label(this, "Config", 24f, true), full().apply { bottomMargin = dp(12) })
+        root.addView(AwUi.label(this, "Config", 26f, true),full())
+        configHero=SummaryHero(this)
+        root.addView(configHero,full())
 
         val account = sectionCard("AquaWiz connection")
         connectionState = AwUi.label(this, "", 16f, true)
@@ -554,8 +558,8 @@ class MainActivity : Activity() {
     }
     private lateinit var connectionEditors: LinearLayout
     private fun settingsVisible(visible: Boolean) { connectionEditors.visibility = if (visible) View.VISIBLE else View.GONE }
-    private fun sectionCard(title: String) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; background = AwUi.surface(this@MainActivity)
+    private fun sectionCard(title: String):LinearLayout = HeroCardLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(16), dp(16), dp(16))
         addView(AwUi.label(this@MainActivity, title, 17f, true), full().apply { topMargin = 0; bottomMargin = dp(6) })
     }
@@ -567,6 +571,7 @@ class MainActivity : Activity() {
     private fun updateConnectionState() {
         if (!::connectionState.isInitialized) return
         val session = store.session()
+        configHero.show("AquaWiz",when { store.authPaused()->"Paused";session==null->"Offline";else->"Signed in" },"Controller",store.selectedDevice()?:"—")
         connectionState.text = when { store.authPaused() -> "Session expired · reconnect"; session == null -> "Not connected"; else -> "Connected" }
         connectionState.setTextColor(if (session != null && !store.authPaused()) AwUi.SUCCESS else AwUi.INK)
         connectionDetails.text = listOfNotNull(session?.username, store.selectedDevice(),
@@ -575,7 +580,7 @@ class MainActivity : Activity() {
 
     private fun verticalRoot() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(20), dp(20), dp(24))
+        setPadding(dp(16), dp(12), dp(16), dp(16))
     }
 
     private fun textView(label: String, size: Float = 16f) = TextView(this).apply {
@@ -744,6 +749,7 @@ class MainActivity : Activity() {
         if (!::status.isInitialized) return
 
         val session = store.session()
+        statusHero.show("Account",when{store.authPaused()->"Paused";session==null->"Offline";else->"Signed in"},"Version",BuildConfig.VERSION_NAME)
         val lines = mutableListOf<String>()
 
         lines += "App version: " + BuildConfig.VERSION_NAME

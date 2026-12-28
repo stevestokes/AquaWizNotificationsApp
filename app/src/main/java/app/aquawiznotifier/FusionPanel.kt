@@ -20,7 +20,7 @@ private class ReefPlot(c:Context,val series:List<LineData>,val ticks:List<String
     val lanes:List<List<Int>> = emptyList(),val pick:((Int)->Unit)?=null):View(c){
     var selected=ticks.lastIndex
     val pen=Paint(Paint.ANTI_ALIAS_FLAG)
-    val colors=listOf(mint,sky,gold,pink)
+    val colors=if(AppAppearance.dark)listOf(mint,sky,gold,pink) else listOf(0xff007769.toInt(),0xff196add.toInt(),0xffa45608.toInt(),AwUi.DANGER)
     val all=series.flatten().map{it.second}
     val low=all.minOrNull()?:0.0
     val high=all.maxOrNull()?:0.0
@@ -43,15 +43,15 @@ private class ReefPlot(c:Context,val series:List<LineData>,val ticks:List<String
         val span=w-62
         val step=span/ticks.size
         fun x(i:Int)=56+step*(i+.5f)
-        c.drawRoundRect(0f,0f,w,height/density,14f,14f,pen.apply{color=0xff102e43.toInt()})
+        c.drawRoundRect(0f,0f,w,height/density,14f,14f,pen.apply{color=AwUi.SURFACE})
         pen.textSize=10f
-        if(pick!=null)c.drawRoundRect(x(selected)-step/2,5f,x(selected)+step/2,height/density-5,6f,6f,pen.apply{color=0x304de4cd})
-        pen.color=0xffbcd3df.toInt()
+        if(pick!=null)c.drawRoundRect(x(selected)-step/2,5f,x(selected)+step/2,height/density-5,6f,6f,pen.apply{color=0x24287df0})
+        pen.color=AwUi.MUTED
         if(all.isEmpty())c.drawText("No measurements in this range",12f,54f,pen)
         else for(i in 0..2){
             val y=18f+40*i
             c.drawLine(56f,y,w-6,y,pen.apply{color=0x334ea8bf})
-            c.drawText("%.2f".format(high-(high-low)*i/2),5f,y+3,pen.apply{color=0xffbcd3df.toInt()})
+            c.drawText("%.2f".format(high-(high-low)*i/2),5f,y+3,pen.apply{color=AwUi.MUTED})
         }
         ticks.forEachIndexed{i,s->if(i==0||i==ticks.lastIndex||ticks.size<=7&&step>34||i==ticks.size/2 && ticks.size>3)
             c.drawText(s,(x(i)-pen.measureText(s)/2).coerceIn(4f,w-pen.measureText(s)-4),119f,pen)}
@@ -126,19 +126,19 @@ internal fun LinearLayout.manualPanel(f:JSONObject,k:String="Alk"){
     }
 }
 internal class ReefViewState(var n:Int=7,var day:LocalDate=LocalDate.now(reefZone),var category:String="All",var expanded:Boolean=false)
-internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measurement>,state:ReefViewState,failed:Boolean,open:(TankEvent)->Unit){
+internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measurement>,state:ReefViewState,failed:Boolean,amounts:Map<String,Double>,open:(TankEvent)->Unit){
     removeAllViews()
     fun px(v:Int)=AwUi.dp(context,v)
     fun stack()=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL}
-    fun LinearLayout.card(color:Int=AwUi.SURFACE,pad:Int=14)=stack().also{
-        it.background=AwUi.surface(context,color,19,false)
+    fun LinearLayout.card(pad:Int=14):LinearLayout=HeroCardLayout(context).also{
+        it.orientation=LinearLayout.VERTICAL
         it.setPadding(px(pad),px(pad),px(pad),px(pad))
         addView(it,LinearLayout.LayoutParams(-1,-2).apply{topMargin=px(10)})
     }
     fun LinearLayout.txt(value:String,size:Int,color:Int=AwUi.INK,bold:Boolean=false)=AwUi.label(context,value,size.toFloat(),bold).also{
         it.setTextColor(color);it.setPadding(0,px(2),0,px(2));addView(it)
     }
-    fun redraw():Unit=reefMap(events,history,state,failed,open)
+    fun redraw():Unit=reefMap(events,history,state,failed,amounts,open)
     val n=state.n
     val end=LocalDate.now(reefZone)
     val days=(n-1 downTo 0).map{end.minusDays(it.toLong())}
@@ -150,10 +150,10 @@ internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measuremen
     choices(listOf("7 days","14 days","30 days"),"$n days"){state.n=it.substringBefore(" ").toInt();redraw()}
     val hero=stack()
     addView(hero)
-    val graph=card(0xff102e43.toInt(),9)
-    graph.txt("Alkalinity   ·   dKH",16,Color.WHITE,true)
+    val graph=card(12)
+    graph.txt("Alkalinity   ·   dKH",16,AwUi.INK,true)
     val legend=LinearLayout(context)
-    listOf("● AquaWiz" to mint,"● Trident" to sky,"● Manual" to gold).forEach{(name,color)->
+    listOf("● AquaWiz" to if(AppAppearance.dark)mint else 0xff007769.toInt(),"● Trident" to if(AppAppearance.dark)sky else 0xff196add.toInt(),"● Manual" to if(AppAppearance.dark)gold else 0xffa45608.toInt()).forEach{(name,color)->
         legend.addView(AwUi.label(context,name,12f,true).apply{setTextColor(color)},LinearLayout.LayoutParams(0,-2,1f))}
     graph.addView(legend)
     fun trace(value:(Measurement)->Double?)=days.mapIndexedNotNull{i,d->
@@ -170,19 +170,11 @@ internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measuremen
         state.day=days[i]
         hero.removeAllViews();details.removeAllViews()
         val items=grouped[state.day].orEmpty().sortedByDescending{it.at}
-        val top=hero.card(0xff104964.toInt())
         val title=state.day.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
-        top.txt("$title    ·    "+items.size+" events",16,Color.WHITE,true)
-        val stats=LinearLayout(context)
-        listOf("AquaWiz" to aw,"Trident" to tr,"Manual" to manual).forEachIndexed{j,(name,data)->
-            val v=data.lastOrNull{(it.first*n).toInt()==i}?.second
-            val box=stack()
-            box.txt(name,12,listOf(mint,sky,gold)[j],true)
-            box.txt(v?.let{"%.2f".format(it)}?:"—",22,Color.WHITE,true)
-            stats.addView(box,LinearLayout.LayoutParams(0,-2,1f))
-        }
-        top.addView(stats)
-        top.txt("Last alkalinity reading  ·  dKH",12,0xffc0dde8.toInt())
+        fun reading(data:LineData)=data.lastOrNull{(it.first*n).toInt()==i}?.second?.let{"%.2f".format(it)}?:"—"
+        hero.addView(SummaryHero(context).apply{show("AquaWiz · dKH",reading(aw),"Trident · dKH",reading(tr))},
+            LinearLayout.LayoutParams(-1,-2).apply{topMargin=px(10)})
+        hero.txt("$title   ·   ${items.size} events   ·   Manual "+reading(manual)+" dKH",13,AwUi.MUTED)
         val mix=details.card()
         mix.txt("Activity  ·  "+title,17,bold=true)
         val values=lanes.map{it[i]}
@@ -203,18 +195,49 @@ internal fun LinearLayout.reefMap(events:List<TankEvent>,history:List<Measuremen
         details.choices(listOf("All","Alerts","Dosing","Manual"),state.category){state.category=it;state.expanded=false;select(i)}
         details.txt(state.category+"  ·  "+filtered.size+" events",16,bold=true)
         if(filtered.isEmpty())details.txt("No matching events this day.",14,AwUi.MUTED)
-        (if(state.expanded)filtered else filtered.take(6)).forEach{event->
+        val dosing=state.category=="Dosing"
+        val doses=if(dosing)doseLines(filtered,amounts) else emptyList()
+        val summarized=doses.flatMap{it.events}.map{it.key}.toSet()
+        val remaining=filtered.filterNot{it.key in summarized}
+        if(doses.isNotEmpty()){
+            val ledger=details.card(pad=12)
+            ledger.txt("Daily doses",17,bold=true)
+            doses.forEachIndexed{j,dose->
+                if(j>0)ledger.addView(View(context).apply{setBackgroundColor(AwUi.GRID)},-1,px(1).coerceAtLeast(1))
+                val row=LinearLayout(context).apply{gravity=Gravity.CENTER_VERTICAL;minimumHeight=px(51)}
+                val label=stack()
+                label.txt(dose.name,15,bold=true)
+                if(doses.any{it!==dose && it.name==dose.name && it.source!=dose.source})label.txt(dose.source,11,AwUi.MUTED)
+                row.addView(label,LinearLayout.LayoutParams(0,-2,1f))
+                row.addView(AwUi.label(context,dose.amount,16f,true).apply{
+                    setPadding(px(8),px(6),px(8),px(6))
+                    setTextColor(if(AppAppearance.dark)sky else 0xff1258ad.toInt())
+                    background=AwUi.surface(context,AwUi.ICON_SURFACE,10,false)
+                })
+                row.setOnClickListener{
+                    val text=dose.events.joinToString("\n\n"){e->
+                        (e.at?.let{clockFmt.format(it)+" ET"}?:"Day only")+" · "+e.source+"\n"+
+                            (amounts[e.key]?.let{"$it mL · "} ?: "")+e.title+"\n"+e.detail
+                    }
+                    android.app.AlertDialog.Builder(context).setTitle(dose.name+" · "+dose.amount)
+                        .setMessage(text).setPositiveButton("Done",null).show()
+                }
+                ledger.addView(row,-1,-2)
+            }
+        }
+        if(dosing && remaining.isNotEmpty())details.txt("Other activity",15,bold=true)
+        (if(state.expanded)remaining else remaining.take(6)).forEach{event->
             val tile=details.card()
             tile.txt((event.at?.let{a->clockFmt.format(a).takeLast(5)+" ET"}?:"Day only")+"   ·   "+event.source,12,if("Alerts" in event.type)AwUi.DANGER else AwUi.MUTED,true)
             tile.txt(event.title,16,bold=true)
-            if(event.detail.isNotBlank())tile.txt(event.detail,13,AwUi.MUTED).maxLines=2
+            if(!dosing && event.detail.isNotBlank())tile.txt(event.detail,13,AwUi.MUTED).maxLines=2
             tile.setOnClickListener{open(event)}
         }
-        if(filtered.size>6)details.addView(AwUi.button(context,if(state.expanded)"Show fewer" else "Show all "+filtered.size).apply{setOnClickListener{state.expanded=!state.expanded;select(i)}})
+        if(remaining.size>6)details.addView(AwUi.button(context,if(state.expanded)"Show fewer" else "Show all "+remaining.size).apply{setOnClickListener{state.expanded=!state.expanded;select(i)}})
     }
     val plot=ReefPlot(context,listOf(aw,tr,manual),days.map{it.toString().takeLast(5)},lanes,::select)
     graph.addView(plot,-1,px(225))
-    graph.txt("Tap a date. Larger dots indicate more activity.",12,0xffbdd6df.toInt())
+    graph.txt("Tap a date. Larger dots indicate more activity.",12,AwUi.MUTED)
     val controls=LinearLayout(context)
     listOf("Previous day" to -1,"Next day" to 1).forEach{(title,delta)->
         controls.addView(AwUi.button(context,title).apply{

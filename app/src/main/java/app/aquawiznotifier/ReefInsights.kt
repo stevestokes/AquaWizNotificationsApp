@@ -153,9 +153,8 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
     private fun today()=LocalDate.now(ZoneId.of("America/Detroit"))
     private fun muted(t:String,size:Float=12f)=AwUi.label(host,t,size).apply { setTextColor(AwUi.MUTED) }
     private fun LinearLayout.space(n:Int=8)=addView(android.view.View(host),LinearLayout.LayoutParams(1,dp(n)))
-    private fun panel(padding:Int=14)=LinearLayout(host).apply {
+    private fun panel(padding:Int=14):LinearLayout=HeroCardLayout(host).apply {
         orientation=LinearLayout.VERTICAL
-        background=AwUi.surface(host)
         val p=dp(padding);setPadding(p,p,p,p)
     }
     private fun addCard(parent:LinearLayout,view:android.view.View) {
@@ -182,7 +181,7 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
         Instant.parse(raw).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a",Locale.getDefault()))
     }.getOrDefault(raw.take(16))
     private fun header(connected:Boolean) {
-        body.addView(AwUi.label(host,"Reef Intelligence",28f,true))
+        body.addView(AwUi.label(host,"Reef Intelligence",26f,true))
         body.space(3)
         statusLabel=muted(when {
             !connected -> "Connect Apex to get started"
@@ -314,12 +313,11 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
             reviewWarning->"Water chemistry needs review"
             else->"No open equipment alerts"
         }
+        addCard(body,SummaryHero(host).apply{show("Open alerts",active.size.toString(),"Monitor",if(overdue)"Overdue" else "Current")})
         val statusColor=if(active.isNotEmpty()||overdue||reviewWarning)AwUi.WARNING else AwUi.SUCCESS
         addCard(body,panel().apply {
             addView(AwUi.label(host,status,18f,true).apply{setTextColor(statusColor)})
-            space(12)
-            addView(row(metric("Open alerts","${active.size}",color=if(active.isNotEmpty())AwUi.WARNING else AwUi.INK),
-                metric("Monitor",if(overdue)"Overdue" else "Current",at?.let { displayTime(it.toString()) },if(overdue)AwUi.WARNING else AwUi.SUCCESS)))
+            at?.let{space(4);addView(muted("Checked "+displayTime(it.toString()))) }
             review?.let { space(12);addView(muted("Daily review",11f));space(3);addView(AwUi.label(host,it,13f).apply { if(reviewWarning)setTextColor(AwUi.WARNING) }) }
         })
         if(active.isNotEmpty()) {

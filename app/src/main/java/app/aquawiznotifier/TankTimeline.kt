@@ -25,7 +25,7 @@ internal fun timelineRows(items:List<TankEvent>,filter:String,query:String,from:
 }
 
 internal class TankTimeline(private val host:MainActivity,private val store:SecureStore,
-    private val summary:TextView,private val legacy:HistoryAdapter):BaseAdapter(){
+    private val summary:SummaryHero,private val legacy:HistoryAdapter):BaseAdapter(){
     var visible=false
     private val viewState=ReefViewState()
     private val canvasBody=LinearLayout(host).apply {
@@ -54,6 +54,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
             failed=error
             val list=store.measurementHistory()
             legacy.submit(list)
+            val amounts=mutableMapOf<String,Double>()
             val local=(0 until legacy.count).map{index->
                 val item=legacy.measurementAt(index)
                 if(item==null){
@@ -61,6 +62,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
                     TankEvent("local:$index","Manual+Readings","Calibration",event.description(),event.serial,event.recordedAt)
                 }else{
                     val (serial,m)=item
+                    m.doseMl?.let{amounts["local:$index"]=it}
                     val note=store.measurementNote(serial,m)
                     val tags="Readings"+(if((m.doseMl?:0.0)>0)"+Dosing" else "")+(if(note.isNotBlank())"+Manual" else "")
                     TankEvent("local:$index",tags,"AquaWiz",m.kh.toString()+" dKH",
@@ -70,7 +72,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
             source=events+local
             if(visible){
                 val serial=store.deviceKey()
-                canvasBody.reefMap(source,list.filter{it.first.equals(serial,true)}.map{it.second},viewState,error){event->
+                canvasBody.reefMap(source,list.filter{it.first.equals(serial,true)}.map{it.second},viewState,error,amounts){event->
                     openEvent(event,::refresh)
                 }
             }
@@ -80,8 +82,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     private fun applyFilter(){
         val from=if(days==0)null else LocalDate.now().minusDays(days-1L)
         rows=timelineRows(source,filter,query,from)
-        summary.text=if(failed)"Some local history is unavailable" else
-            "${rows.size} entries   ·   ${rows.count{"Alerts" in it.type}} alert events   ·   Newest first"
+        summary.show(if(failed)"Partial history" else "Entries",rows.size.toString(),"Alert events",rows.count{"Alerts" in it.type}.toString())
         notifyDataSetChanged()
     }
     fun controls():View{
@@ -106,7 +107,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     }
     fun toolbar()=LinearLayout(host).apply{
         gravity=Gravity.CENTER_VERTICAL
-        addView(AwUi.label(host,"History",24f,true),LinearLayout.LayoutParams(0,-2,1f))
+        addView(AwUi.label(host,"History",26f,true),LinearLayout.LayoutParams(0,-2,1f))
         addView(AwUi.button(host,"Search").apply{
             textSize=13f
             setOnClickListener{
@@ -171,7 +172,7 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     private class Holder(val day:TextView,val content:LinearLayout,val meta:TextView,val title:TextView,val detail:TextView)
     private fun create()=LinearLayout(host).apply{
         orientation=LinearLayout.VERTICAL
-        val day=AwUi.label(host,"",14f,true).apply{setPadding(dp(12),dp(15),dp(10),dp(9));setBackgroundColor(AwUi.BACKGROUND)}
+        val day=AwUi.label(host,"",14f,true).apply{setPadding(dp(12),dp(15),dp(10),dp(9));setBackgroundColor(AwUi.HOME_BACKGROUND)}
         addView(day,LinearLayout.LayoutParams(-1,-2))
         val body=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL}
         addView(body,LinearLayout.LayoutParams(-1,-2))
