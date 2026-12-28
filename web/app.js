@@ -173,17 +173,47 @@ function ml(value,digits=3){
  return Number(value).toLocaleString('en-US',{maximumFractionDigits:digits,useGrouping:false})
 }
 function actual(k,v){let off=get('correction:'+k).excludedMl||0;return v==null||v<off?'Pending':ml(v-off)+' mL'}
+function doseList(events){
+ const groups=new Map()
+ for(const e of events){
+  const d=e.dose
+  if(!d)continue
+  const raw=String(d.amount??'').trim()
+  const m=raw.match(/^(\d+(?:\.\d+)?|\.\d+)\s*(mL|µL|μL|uL|L|mg|g|drops?|vials?|caps?|tablets?|tsp|dKH)(?=$|[\s·,;(])/i)
+  const keyUnit=m?.[2]?.toLowerCase()
+  const unit=({ml:'mL',ul:'µL','µl':'µL','μl':'µL',l:'L',dkh:'dKH'})[keyUnit]||keyUnit?.replace(/s$/,'')
+  const fallback=raw==='Pending'?'Pending':/^(\d+\.?\d*|\.\d+)$/.test(raw)?raw+' · unit?':'See details'
+  const key=JSON.stringify([d.name,d.source,unit,d.pump,!m?e.key:null])
+  const group=groups.get(key)||{...d,unit,fallback,total:0,items:[]}
+  group.total+=m?Number(m[1]):0
+  group.items.push(e)
+  groups.set(key,group)
+ }
+ const sorted=[...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))
+ if(!sorted.length)return ''
+ return '<div class="doseList">'+sorted.map(d=>{
+  const plural=['drop','vial','cap','tablet'].includes(d.unit)&&d.total!==1?'s':''
+  const amount=d.unit?(d.total>0&&d.total<0.0005?String(d.total):ml(d.total))+' '+d.unit+plural:d.fallback
+  const other=sorted.some(o=>o.name===d.name&&o.source!==d.source)
+  return '<details><summary><span>'+esc(d.name)+(other?'<small>'+esc(d.source)+'</small>':'')+'</span><b>'+esc(amount)+'</b></summary>'+
+   d.items.map(e=>row(e.title,e.detail,d.source+' · '+(e.t.length===10?'Day only':date(e.t)),e.action)).join('')+'</details>'
+ }).join('')+'</div>'
+}
+
 function timeline(){
- const m=new Map(),add=(k,t,cat,title,detail='',action='')=>m.set(k,{t,cat,title,detail,action})
- for(const [k,b] of entries('event'))if(!k.startsWith('dose:'))add(k,b.at||b.day,b.type,b.title,b.source+' · '+b.detail)
+ const m=new Map(),add=(k,t,cat,title,detail='',action='',dose=null)=>m.set(k,{key:k,t,cat,title,detail,action,dose})
+ for(const [k,b] of entries('event'))if(!k.startsWith('dose:'))add(k,b.day&&/date-only placeholder/i.test(b.detail)?b.day:b.at||b.day,b.type,b.title,b.source+' · '+b.detail,'',b.type?.includes('Dosing')&&!b.type.includes('Alerts')&&!k.startsWith('sentia-maintenance:')?{name:b.title||'Dose',source:b.source,amount:b.detail}:null)
  for(const p of report.fusion?.points||[])add('test:'+p.k+':'+new Date(p.at_time).toISOString(),p.at_time,'Manual · Readings',p.k+' · '+p.v+(p.k==='Alk'?' dKH':' ppm'),'Fusion · '+(p.kit||'Unknown kit')+(p.tr==null?'':' · Trident '+p.tr))
  for(const p of report.changes||[])add('trident:'+new Date(p.at_time).toISOString(),p.at_time,'Readings · Reef','Trident · '+p.alk_dkh+' dKH','Change observed by Apex')
- for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?ml(b.doseMl)+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id))
+ for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?ml(b.doseMl)+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id),b.doseMl>0?{name:'Alk',source:'AquaWiz',amount:b.doseMl+' mL'}:null)
  for(const [k,b] of entries('cal'))if(!b.hidden)add(k,b.at,'Manual',b.title)
  for(const [k,b] of entries('journal'))add(k,k,'Manual','Water tests & notes',Object.entries(b).map(([n,v])=>n+' '+v).join(' · '),btn('Edit','journal',k))
  for(const [k,b] of entries('correction'))add(k,b.date,'Dosing · Manual',b.supplement+' maintenance',ml(b.excludedMl)+' mL excluded · '+ml(b.refillMl)+' mL refill · '+b.note,btn('Edit','correct',k))
  const ps=pumpData()
- for(const [k,v] of doseMap())add('dose:'+k,k.slice(-10),'Dosing',ps.get(k.slice(0,-11))?.name||'Sentia',actual(k,v)+' actual · '+ml(v)+' mL reported',btn('Adjust','correct',k))
+ for(const [k,v] of doseMap()){
+  const pump=k.slice(0,-11),p=ps.get(pump),name=p?.name||get('event:dose:'+k).title||'Sentia'
+  add('dose:'+k,k.slice(-10),'Dosing',name,actual(k,v)+' actual · '+ml(v)+' mL reported',btn('Adjust','correct',k),{name,source:p?.tank||'Sentia',pump,amount:actual(k,v)})
+ }
  for(const i of report.incidents||[])for(const f of ['opened_at','closed_at'])if(i[f])add('incident:'+i.id+':'+f,i[f],'Reef · Alerts',f==='opened_at'?'Opened':'Resolved',i.message)
  return [...m.values()].filter(x=>x.t).sort((a,b)=>Date.parse(b.t)-Date.parse(a.t))
 }
@@ -249,8 +279,9 @@ function reefMap(){
  const mix='<article class="mix"><h2>Activity</h2>'+bars+'<small>Filter by tapping a bar. An event can have several tags.</small></article>'
  const matches=events.filter(e=>tagFilter==='All'||String(e.cat).includes(tagFilter)||tagFilter==='Reef'&&/Alert/.test(e.cat)||tagFilter==='Manual'&&/Note|Maintenance/.test(e.cat))
  const toolbar='<div class="between"><h2>'+dayName+' · '+matches.length+' events</h2><div>'+['All','Alerts','Dosing','Readings','Manual','Reef'].map(k=>'<button data-lane="'+k+'" aria-pressed="'+(tagFilter===k)+'">'+k+'</button>').join('')+'</div></div>'
- const eventCards=matches.map(e=>'<details class="entry"><summary><small>'+esc(e.t.length===10?'Day only':new Date(e.t).toLocaleTimeString('en-US',{timeZone:'America/Detroit',hour:'numeric',minute:'2-digit'})+' ET')+' · '+esc(e.cat)+'</small><strong>'+esc(e.title)+'</strong></summary><p>'+esc(e.detail||'No additional notes')+'</p>'+e.action+'</details>').join('')
- return '<section class="reefmap"><div class="board">'+hero+chartCard+mix+'</div><article>'+toolbar+(eventCards||'<p>No matching events this day.</p>')+'</article></section>'
+ const ledger=tagFilter==='Dosing'?doseList(matches):''
+ const eventCards=matches.filter(e=>!ledger||!e.dose).map(e=>'<details class="entry"><summary><small>'+esc(e.t.length===10?'Day only':new Date(e.t).toLocaleTimeString('en-US',{timeZone:'America/Detroit',hour:'numeric',minute:'2-digit'})+' ET')+' · '+esc(e.cat)+'</small><strong>'+esc(e.title)+'</strong></summary><p>'+esc(e.detail||'No additional notes')+'</p>'+e.action+'</details>').join('')
+ return '<section class="reefmap"><div class="board">'+hero+chartCard+mix+'</div><article>'+toolbar+ledger+(eventCards||(ledger?'':'<p>No matching events this day.</p>'))+'</article></section>'
 }
 function syncHealth(){
  const f=report.fusion||{},h=f.health
@@ -301,6 +332,16 @@ function render(){
  if(tab==='Equipment')html=monitor+'<div class="grid">'+(s.watts||[]).map((w,i)=>stat(channels.find(c=>c.did===([7,8,10][Math.floor(i/8)]+'_P'+(8+i%8)))?.label||'Outlet '+(i+1),w,'W',(s.amps?.[i]??'—')+' A')).join('')+'</div>'
  if(tab==='Maintenance')html='<article><div class="between"><h2>Maintenance log</h2>'+btn('Log maintenance','new')+'</div>'+timeline().filter(x=>x.cat.includes('Manual')).slice(0,80).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t),x.action)).join('')+'</article>'
  if(tab==='Settings')html='<article>'+syncHealth()+'</article>'+connections()+'<article><h2>Connections</h2>'+row('Supabase',session.user.email,'Reader')+row('AquaWiz',readings().length+' measurements · '+pumpData().size+' pumps','Android sync')+row('Apex',s.observed_at?date(s.observed_at):'No data','Synology collector')+'<p>Open this page to refresh every 90 seconds. Keep Android connected to sync local data. Android credentials stay on your phone. Optional cloud logins are separate. Journal dates use Eastern time.</p></article>'
+ const summaries={
+  History:()=>{const list=timeline();return [['Entries',list.length],['Alert events',list.filter(e=>e.cat?.includes('Alerts')).length]]},
+  Dosing:()=>{const list=[...pumpData().values()];return [['Pumps',list.length],['Refill warnings',list.filter(p=>p.warning).length]]},
+  Chemistry:()=>[['Manual tests',report.fusion?.points?.length??'—'],['Display pH',s.ph??'—']],
+  Intelligence:()=>[['Open alerts',open.length],['Resolved',inc.length-open.length]],
+  Equipment:()=>[['Outlets',s.watts?.length??'—'],['Open alerts',open.length]],
+  Maintenance:()=>[['Manual entries',timeline().filter(e=>e.cat?.includes('Manual')).length],['Pump adjustments',entries('correction').length]],
+  Settings:()=>[['AquaWiz readings',readings().length],['Sentia pumps',pumpData().size]]
+ }
+ if(summaries[tab])html='<div class="stats pair">'+summaries[tab]().map(([k,v])=>stat(k,v,'')).join('')+'</div>'+html
  $('#view').innerHTML=html
  if($('#metric')){$('#metric').onchange=e=>{metric=e.target.value;plot()};$('#range').onchange=e=>{range=+e.target.value;plot()};plot()}
  if($('#search')){$('#search').oninput=e=>{query=e.target.value;show=60;$('#feed').innerHTML=feed()};$('#filter').onchange=e=>{filter=e.target.value;show=60;$('#feed').innerHTML=feed()}}
