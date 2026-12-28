@@ -44,6 +44,10 @@ internal fun reefSignals(report:JSONObject, log:JSONObject, history:List<Measure
     val disagreement=paired.size>=5 && abs(gap(paired.first())-offset)>.45
     val stale=events.firstOrNull()?.let{Instant.parse(it.getString("at_time")).isBefore(Instant.now().minusSeconds(43200))}?:true
     card("Reading quality",listOfNotNull(
+        listOf("Alk","Ca","Mg").mapNotNull { k ->
+            val flag=report.optJSONObject("fusion")?.optJSONObject("flags")?.optJSONObject(k)?.optString("flag")
+            if(flag=="offset"||flag=="drift")"$k · manual vs Trident $flag. Retest before adjusting." else null
+        }.joinToString("\n").takeIf{it.isNotBlank()},
         if(stale)"No observed Trident alk change in 12 h. Verify test times." else null,
         suspect.firstOrNull()?.let{"Verify swing "+it.optString("prev")+" → "+it.optString("alk_dkh")+" dKH · "+it.optString("at_time").take(16)+" UTC"},
         if(disagreement)"AquaWiz and Trident differ from their usual offset. Retest." else null,
@@ -90,10 +94,20 @@ internal fun reefSignals(report:JSONObject, log:JSONObject, history:List<Measure
             "\nOvernight fall "+night.f()+" · daytime rise "+rise.f()+"\nMean shift "+shift.f()+
             (if(shift<-.1)" · Check CO₂ and aeration" else "")+
             (if(night>typical("midnight")-typical("morning")+.08 && last.metric("orp")<typical("orp")-25)" · Check respiration and aeration" else ""))
-        val ca=last.metric("ca")-typical("ca")
-        val mg=last.metric("mg")-typical("mg")
-        val alk=last.metric("alk")-typical("alk")
-        card("Trident · last daily snapshots","Change vs median · Ca "+ca.f()+" ppm   Mg "+mg.f()+" ppm   Alk "+alk.f()+" dKH\n"+when{
+        val manualKeys=mutableListOf<String>()
+        fun change(k:String):Double {
+            val values=tests(k).filter{it.first<=today.toString() && it.first>=today.minusDays(90).toString()}
+            if(values.isNotEmpty() && values.first().first>=today.minusDays(7).toString()){
+                manualKeys.add(k)
+                return if(values.size>=4)values.first().second-values.drop(1).take(14).map{it.second}.median() else Double.NaN
+            }
+            val key=k.lowercase(Locale.US)
+            return last.metric(key)-typical(key)
+        }
+        val ca=change("Ca")
+        val mg=change("Mg")
+        val alk=change("Alk")
+        card("Chemistry · change vs median","Manual within 7 days · "+manualKeys.joinToString().ifEmpty{"none"}+" · Trident fallback for others\nCa "+ca.f()+" ppm   Mg "+mg.f()+" ppm   Alk "+alk.f()+" dKH\n"+when{
             ca< -10 && mg< -25 && alk< -.3 && last.metric("salt")<typical("salt")-.5->"Check dilution and verify salinity."
             pct>15 && shift>.06 && ca< -5->"Possible precipitation. Inspect pumps and heaters."
             pct< -15 && ca>5->"Check for reduced calcification or changed dosing."
@@ -322,9 +336,9 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
         fun dailyMetric(label:String,key:String,manual:String,unit:String,digits:Int):android.view.View {
             val reading=latestTest(report,log,manual)
             val v=last?.optDouble(key,Double.NaN)?.takeIf{it.isFinite()}
-            val useManual=reading!=null && (v==null || day==null || reading.first>day)
+            val useManual=reading!=null && (v==null || day==null || reading.first>=today().minusDays(7).toString() && reading.first<=today().toString())
             val date=if(useManual)reading?.first else day
-            return metric(label,number(if(useManual)reading?.second else v,digits),unit+(date?.let{" · "+it.takeLast(5)}?:""))
+            return metric(label,number(if(useManual)reading?.second else v,digits),unit+(if(useManual)" · Manual" else " · Trident")+(date?.let{" · "+it.takeLast(5)}?:""))
         }
         addCard(body,panel().apply {
             addView(row(testMetric("NO₃","NO3","ppm",1),testMetric("PO₄","PO4","ppm",2)))
@@ -336,6 +350,8 @@ internal class ReefInsights(private val host:Activity,private val store:SecureSt
             addView(row(dailyMetric("Magnesium","mg","Mg","ppm",0),
                 metric("Display pH",if(low!=null && high!=null)number(low,2)+"–"+number(high,2) else "—",day?.let { "Daily range · "+it.takeLast(5) })))
         })
+        section("Manual tests")
+        addCard(body,panel().apply{manualPanel(report.optJSONObject("fusion")?:JSONObject())})
         section("Insights")
         val notes=cards.filter{it.first.matches(Regex("""^\d{4}-\d{2}-\d{2}.*"""))}
         val regular=cards.filter{it !in notes && !it.first.startsWith("Daily review")}
@@ -492,3 +508,4 @@ internal fun checkReefAlerts(context:Context,store:SecureStore){
         prefs.edit().putBoolean("sent"+id,true).apply()
     }
 }
+

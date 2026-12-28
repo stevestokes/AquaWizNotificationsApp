@@ -90,6 +90,15 @@ internal class TankTimeline(private val host:MainActivity,private val store:Secu
     fun toolbar()=LinearLayout(host).apply{
         gravity=Gravity.CENTER_VERTICAL
         addView(AwUi.label(host,"History",24f,true),LinearLayout.LayoutParams(0,-2,1f))
+        addView(AwUi.button(host,"Timeline").apply{
+            textSize=12f
+            setOnClickListener{
+                val layout=LinearLayout(host).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))}
+                val serial=store.deviceKey()
+                layout.reefMap(source,store.measurementHistory().filter{it.first.equals(serial,true)}.map{it.second})
+                AlertDialog.Builder(host).setTitle("Reef timeline").setView(ScrollView(host).apply{addView(layout)}).setPositiveButton("Close",null).show()
+            }
+        })
         addView(AwUi.button(host,"Search").apply{
             textSize=13f
             setOnClickListener{
