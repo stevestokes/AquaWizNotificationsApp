@@ -8,10 +8,88 @@ import java.time.*
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
+internal fun webHistoryEvent(row:JSONObject):TankEvent? {
+    val key=row.optString("key")
+    if(!key.startsWith("event:web:"))return null
+    val body=row.optJSONObject("body")?:return null
+    val parsedAt=body.optString("at").takeIf { it.isNotBlank() && it!="null" }?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    val day=body.optString("day").takeIf { it.isNotBlank() && it!="null" }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val at=if(day!=null && body.optString("detail").contains("date-only placeholder",ignoreCase=true)) null else parsedAt
+    if(at==null && day==null)return null
+    return TankEvent(key.removePrefix("event:"),body.optString("type","Manual"),body.optString("source","Manual dose"),
+        body.optString("title","Tank event"),body.optString("detail"),at,day)
+}
+
 internal object TankSync {
     private val running=AtomicBoolean()
+    private val downloadRunning=AtomicBoolean()
     private fun digest(value:String)=java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).let{
         android.util.Base64.encodeToString(it,android.util.Base64.NO_WRAP)
+    }
+    fun historyStatus(context:Context,s:SecureStore):String =
+        context.getSharedPreferences("tank_history_status",0).getString("last:"+digest(s.deviceKey()),"Shared history · Supabase")
+            ?: "Shared history · Supabase"
+    private fun readerId(session:JSONObject):String?=runCatching {
+        val encoded=session.getString("access").split('.')[1]
+        JSONObject(String(android.util.Base64.decode(encoded,android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP),Charsets.UTF_8)).getString("sub")
+    }.getOrNull()
+    // Pull-only recovery path. It never sends edits, and does not depend on the upload cursor.
+    // Replaying server web events is idempotent in TankLog, including after a reinstall.
+    fun downloadHistory(context:Context,s:SecureStore,done:(String)->Unit) {
+        val c=context.applicationContext
+        val main=Handler(Looper.getMainLooper())
+        if(!c.reefOn() || s.reefSession()==null) {
+            done("Enable Apex and Supabase and connect your reader in Config.");return
+        }
+        val serial=s.deviceKey()
+        if(serial.isBlank()) { done("Select your AquaWiz controller in Config.");return }
+        if(!downloadRunning.compareAndSet(false,true)) { done("History sync already running.");return }
+        thread(name="tank-history-download") {
+            fun finish(message:String) {
+                downloadRunning.set(false)
+                main.post { done(message) }
+            }
+            try {
+                val session=JSONObject(s.reefSession()?:error("Reader disconnected"))
+                if(session.optString("ref")!="jfyhnyybvlhjoksjious") {
+                    finish("Wrong Supabase project. Check Config.");return@thread
+                }
+                val identity=readerId(session) ?: throw ReefError("Reconnect the Supabase reader in Config.")
+                val events=linkedMapOf<String,TankEvent>()
+                var cursor=0L
+                var pages=0
+                while(true) {
+                    val response=ReefReader.withReader(s){api,access->
+                        if(readerId(JSONObject().put("access",access))!=identity) throw ReefError("Reader changed. Try Sync Now again.")
+                        api.sync(access,cursor,JSONArray())
+                    }
+                    val rows=response.getJSONArray("items")
+                    for(i in 0 until rows.length()) {
+                        val row=rows.getJSONObject(i)
+                        cursor=maxOf(cursor,row.getLong("rev"))
+                        val event=webHistoryEvent(row) ?: continue
+                        events[event.key]=event
+                    }
+                    if(rows.length()<300) break
+                    check(++pages<100) { "Too many pages" }
+                }
+                // Do not put old-account data into a different tank after reconnecting.
+                val current=JSONObject(s.reefSession()?:"{}")
+                if(!c.reefOn() || s.deviceKey()!=serial || current.optString("ref")!=session.optString("ref") || readerId(current)!=identity) {
+                    finish("Connection changed. Try Sync Now again.");return@thread
+                }
+                TankLog.importWebHistory(c,"tank:"+serial,events.values.toList()) { ok ->
+                    if(ok) {
+                        val stamp=java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("MMM d, h:mm a"))
+                        val status="Synced ${events.size} shared events · "+stamp
+                        c.getSharedPreferences("tank_history_status",0).edit().putString("last:"+digest(serial),status).apply()
+                        finish(status)
+                    } else finish("Could not save history locally. Try again.")
+                }
+            } catch(e:Exception) {
+                finish(if(e is ReefError) e.message ?: "Reader sync failed." else "History sync failed. Check connection and try again.")
+            }
+        }
     }
     fun start(context:Context,s:SecureStore,done:()->Unit={}){
         val c=context.applicationContext
@@ -47,7 +125,7 @@ internal object TankSync {
                     val log=JSONObject(book.getString("log","{}")?:"{}")
                     for(k in log.keys())map["journal:"+k]=log.getJSONObject(k)
                     for((k,v) in book.all)if(v is String && k!="log" && v in listOf("Confirmed","Dismissed"))map["feedback:"+k]=JSONObject().put("value",v)
-                    for(e in events)map["event:"+e.key]=JSONObject().put("title",e.title).put("type",e.type).put("source",e.source).put("detail",e.detail).put("at",e.at?.toString()).put("day",e.day?.toString())
+                    for(e in events.filterNot { it.key.startsWith("web:") })map["event:"+e.key]=JSONObject().put("title",e.title).put("type",e.type).put("source",e.source).put("detail",e.detail).put("at",e.at?.toString()).put("day",e.day?.toString())
                     if(email!=null){
                         val pumps=JSONArray(c.getSharedPreferences("tank_pumps",0).getString(digest(email),"[]"))
                         for(i in 0 until pumps.length()){val p=pumps.getJSONObject(i);map["pump:"+p.getString("id")]=p}
@@ -101,9 +179,7 @@ internal object TankSync {
                                     val correction=if(body.optBoolean("removed"))null else SentiaMaintenance.read(body)?:continue
                                     check(SentiaMaintenanceStore.save(c,email,id.substringBeforeLast(':'),date,correction))
                                 }
-                                "event"->if(id.startsWith("web:")){
-                                    TankLog.record(c,TankLog.local(s),TankEvent(id,body.getString("type"),body.getString("source"),body.getString("title"),body.optString("detail"),Instant.parse(body.getString("at"))))
-                                }
+                                "event"->webHistoryEvent(row)?.let { TankLog.record(c,TankLog.local(s),it) }
                             }
                             update.putLong("v:"+k,rev).putString("h:"+k,digest(body.toString()))
                             touched=true
