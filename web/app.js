@@ -176,6 +176,8 @@ function actual(k,v){let off=get('correction:'+k).excludedMl||0;return v==null||
 function timeline(){
  const m=new Map(),add=(k,t,cat,title,detail='',action='')=>m.set(k,{t,cat,title,detail,action})
  for(const [k,b] of entries('event'))if(!k.startsWith('dose:'))add(k,b.at||b.day,b.type,b.title,b.source+' · '+b.detail)
+ for(const p of report.fusion?.points||[])add('test:'+p.k+':'+new Date(p.at_time).toISOString(),p.at_time,'Manual · Readings',p.k+' · '+p.v+(p.k==='Alk'?' dKH':' ppm'),'Fusion · '+(p.kit||'Unknown kit')+(p.tr==null?'':' · Trident '+p.tr))
+ for(const p of report.changes||[])add('trident:'+new Date(p.at_time).toISOString(),p.at_time,'Readings · Reef','Trident · '+p.alk_dkh+' dKH','Change observed by Apex')
  for(const [id,b] of readings())add(id,new Date(b.measuredAt).toISOString(),'Readings'+(b.doseMl?' + Dosing':''),b.kh+' dKH · AquaWiz',[b.doseMl!=null?ml(b.doseMl)+' mL':'',b.apexPh?'pH '+b.apexPh:'',get('note:'+id).text].filter(Boolean).join(' · '),id.startsWith('live:')?'':btn('Note','note',id))
  for(const [k,b] of entries('cal'))if(!b.hidden)add(k,b.at,'Manual',b.title)
  for(const [k,b] of entries('journal'))add(k,k,'Manual','Water tests & notes',Object.entries(b).map(([n,v])=>n+' '+v).join(' · '),btn('Edit','journal',k))
@@ -189,6 +191,83 @@ function feed(){
  const results=timeline().filter(x=>(filter==='All'||x.cat.includes(filter))&&[x.t,x.title,x.detail,x.cat].join(' ').toLowerCase().includes(query.toLowerCase()))
  return results.slice(0,show).map(x=>row(x.title,x.detail,(x.t.length===10?x.t+' · Day only':date(x.t))+' · '+x.cat,x.action)).join('')+(results.length>show?btn('Load more','more'):'')||'<p>No matching history.</p>'
 }
+let spanDays=7,focusDay='',analyte='Alk'
+const reefDay=v=>String(v).length===10&&String(v).includes('-')?v:new Date(v).toLocaleDateString('sv-SE',{timeZone:'America/Detroit'})
+const backDay=n=>new Date(Date.parse(day())-n*86400000).toISOString().slice(0,10)
+const swatches=['#54e2c5','#9bbcff','#ffd079','#ff939f']
+function strips(lines,labels,activity){
+ const n=labels.length,W=620,L=72,step=(W-L-10)/n,X=i=>L+step*(i+.5)
+ const nums=lines.flat().map(a=>a[1]),lo=Math.min(...nums),hi=Math.max(...nums)
+ const y=v=>hi===lo?80:139-117*(v-lo)/(hi-lo)
+ const label=(x,y,t,fill='#c1d5df',align='middle')=>'<text x="'+x+'" y="'+y+'" fill="'+fill+'" text-anchor="'+align+'">'+esc(t)+'</text>'
+ let out='<svg viewBox="0 0 620 '+(activity?311:180)+'" role="img" aria-label="Measurement trends over time">'
+ if(activity)out+='<rect x="'+(X(labels.indexOf(focusDay))-step/2)+'" y="4" width="'+step+'" height="300" rx="8" fill="#77ffe6" opacity=".13"/>'
+ if(!nums.length)out+=label(315,83,'No readings for this range')
+ else for(const f of hi===lo?[0]:[0,.5,1]){
+  const v=lo+(hi-lo)*f
+  out+=label(6,y(v)+5,+v.toFixed(2),undefined,'start')+'<path stroke="#345064" d="M72 '+y(v)+'H610"/>'
+ }
+ lines.forEach((a,j)=>a.forEach(([i,v,t],p)=>{
+  const last=a[p-1],c=swatches[j]
+  if(j<2&&last&&(!activity||i-last[0]<=1))out+='<path fill="none" stroke="'+c+'" stroke-width="2.6" d="M'+X(last[0])+' '+y(last[1])+'L'+X(i)+' '+y(v)+'"/>'
+  out+='<circle cx="'+X(i)+'" cy="'+y(v)+'" r="'+(j===2?5:3.4)+'" fill="'+c+'"><title>'+esc(t+' · '+v)+'</title></circle>'
+ }))
+ labels.forEach((d,i)=>{
+  if(i===0||i===n-1||n===7||i===Math.floor(n/2))out+=label(Math.min(584,Math.max(85,X(i))),166,d.slice(5))
+ })
+ if(activity)activity.forEach(([title,counts],j)=>{
+  const yy=196+j*32
+  out+=label(4,yy+5,title,swatches[j],'start')
+  counts.forEach((v,i)=>out+='<circle cx="'+X(i)+'" cy="'+yy+'" r="'+(v?Math.min(step*.43,3+Math.sqrt(v)*2,13):2)+'" fill="'+(v?swatches[j]:'#426073')+'"><title>'+labels[i]+' · '+v+' '+title+'</title></circle>')
+ })
+ return '<div class="ocean">'+out+'</svg></div>'
+}
+function reefMap(){
+ const ds=Array.from({length:spanDays},(_,i)=>backDay(spanDays-1-i))
+ if(!ds.includes(focusDay))focusDay=day()
+ const buckets=new Map(ds.map(d=>[d,[]]))
+ const et=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Detroit'})
+ for(const e of timeline()){
+  if(!Number.isFinite(Date.parse(e.t)))continue
+  buckets.get(e.t.length===10?e.t:et.format(new Date(e.t)))?.push(e)
+ }
+ const aw=new Map()
+ for(const [,m] of readings()){const d=et.format(new Date(m.measuredAt));if(!aw.has(d))aw.set(d,m.kh)}
+ const daily=new Map((report.days||[]).map(d=>[d.d,d.alk]))
+ const trace=m=>ds.flatMap((d,i)=>Number.isFinite(+m.get(d))&&m.get(d)!=null?[[i,+m.get(d),d]]:[])
+ const manual=(report.fusion?.points||[]).filter(p=>p.k==='Alk'&&buckets.has(p.d)).map(p=>[ds.indexOf(p.d),p.v,p.d]).reverse()
+ const activity=[['Tests',/Readings|Manual/],['Doses',/Dos/],['Notes',/Manual|Note|Maintenance/],['Reef',/Reef|Alert/]].map(([title,re])=>[title,ds.map(d=>buckets.get(d).filter(e=>re.test(e.cat)).length)])
+ const events=buckets.get(focusDay)
+ const summary=[['AquaWiz',aw.get(focusDay)],['Trident',daily.get(focusDay)],['Manual',manual.findLast(a=>ds[a[0]]===focusDay)?.[1]]].filter(([,v])=>v!=null).map(([k,v])=>k+' '+esc(v)).join(' · ')
+ return '<article class="reefmap"><div class="between"><h2>Reef timeline</h2><div>'+[7,14,30].map(n=>'<button data-span="'+n+'" aria-pressed="'+(spanDays===n)+'">'+n+'d</button>').join('')+'</div><p>Last recorded alkalinity each day · dKH</p><div class="reefkey">● AquaWiz　<span>● Trident</span>　<b>● Manual</b></div>'+
+ strips([trace(aw),trace(daily),manual],ds,activity)+'<small>Larger dots mean more activity. Select a day to see the log.</small><div class="between"><button data-focus="'+ds[Math.max(0,ds.indexOf(focusDay)-1)]+'" aria-label="Previous day">‹</button><strong>'+focusDay+' · '+events.length+' events</strong><button data-focus="'+ds[Math.min(ds.length-1,ds.indexOf(focusDay)+1)]+'" aria-label="Next day">›</button></div>'+
+ (summary?'<p>'+summary+' dKH</p>':'')+events.slice(0,4).map(e=>row(e.title,e.detail,e.t.length===10?'Day only':date(e.t))).join('')+(events.length>4?'<details><summary>See '+(events.length-4)+' more</summary>'+events.slice(4).map(e=>row(e.title,e.detail,e.t.length===10?'Day only':date(e.t))).join('')+'</details>':'')+'</article>'
+}
+function syncHealth(){
+ const f=report.fusion||{},h=f.health
+ return row('Apex Fusion',h?'Last success · '+(h.success?date(h.success):'None yet'):f.imported?'Last import · '+date(f.imported):'No import yet',!h?'Awaiting collector update':h.state==='login'?'Check sign-in':h.state!=='ok'?'Check failed':Date.now()-Date.parse(h.success)<2100000?'Connected':'Overdue')
+}
+function manualTests(){
+ const f=report.fusion||{},k=analyte,all=f.points||[],a=all.filter(p=>p.k===k),last=a[0],flag=f.flags?.[k],unit=k==='Alk'?' dKH':' ppm'
+ const kit=p=>p.kit?p.kit+(p.origin==='user'?' (confirmed)':''):'Unknown kit'
+ const times=a.map(p=>Date.parse(p.at_time)),start=times.at(-1),end=times[0]
+ const lines=key=>a.flatMap((p,i)=>p[key]==null?[]:[[start===end?1:2*(times[i]-start)/(end-start),p[key],p.d+' · '+kit(p)]]).reverse()
+ const keys=['Alk','Ca','Mg','NO3','PO4']
+ const journal=entries('journal').sort(([a],[b])=>b.localeCompare(a))
+ const refs=keys.map(key=>{
+  const j=journal.find(([d,b])=>d>=backDay(7)&&d<=day()&&b[key]!=null),p=all.find(p=>p.k===key&&p.d>=backDay(7))
+  const daily=report.days?.find(r=>r.d<day()&&r.samples>=1320&&r[key.toLowerCase()]!=null)
+  const manual=j&&(!p||j[0]>=p.d)?[j[0],j[1][key]]:p?[p.d,p.v]:null
+  const val=manual||daily&&[daily.d,daily[key.toLowerCase()]]
+  return '<div><small>'+key+'</small><strong>'+esc(val?.[1]??'—')+'</strong><small>'+(!val?'Test due':(manual?'Manual':'Trident')+' · '+esc(val[0].slice(5)))+'</small></div>'
+ }).join('')
+ const alerts=Object.entries(f.flags||{}).filter(([,o])=>['offset','drift'].includes(o.flag)).map(([name,o])=>esc(name)+' · '+(o.flag==='drift'?'possible drift':'persistent offset')).join(' / ')
+ return '<article class="reefmap"><h2>Manual water tests</h2>'+syncHealth()+'<p>Intelligence uses manual results for 7 days, then available Trident snapshots.</p><div class="refs">'+refs+'</div>'+(alerts?'<p class="danger">'+alerts+'. Repeat the test before adjusting calibration.</p>':'')+'<div>'+keys.map(key=>'<button data-analyte="'+key+'" aria-pressed="'+(k===key)+'">'+key+'</button>').join('')+'</div>'+
+ (!last?'<p>No Fusion results yet.</p>':'<h2>'+esc(last.v)+unit+' · '+esc(kit(last))+'</h2><div class="reefkey">● Manual '+(flag?'<span>　● Trident snapshot</span>':'')+'</div>'+strips([lines('v'),lines('tr')],[a.at(-1).d,new Date((start+end)/2).toISOString().slice(0,10),last.d])+
+ (flag?'<p>'+esc(({building:'Building baseline',offset:'Persistent offset',drift:'Possible drift',stale:'Comparison overdue',stable:'No repeated shift detected'})[flag.flag])+' · '+esc(flag.days)+' paired days. Snapshots were recorded up to 15 minutes before each test.</p>':'')+
+ a.slice(0,4).map(p=>row(p.v+unit,kit(p)+(p.tr==null?'':' · Trident '+p.tr+' · difference '+(p.gap>0?'+':'')+(+p.gap).toFixed(2)),date(p.at_time))).join(''))+'</article>'
+}
+
 function render(){
  $('nav').innerHTML=sections.map(n=>'<button data-tab="'+n+'" class="'+(tab===n?'active':'')+'">'+n+'</button>').join('')
  $('#heading').textContent=tab
@@ -198,10 +277,10 @@ function render(){
  const check=report.check||{}
  const monitor='<article><div class="between"><h2>Reef Intelligence</h2><b class="'+(open.length?'danger':'ok')+'">'+open.length+' open</b></div><p>'+esc(check.reactor)+'</p><p>'+esc(check.power)+'</p><small>Last evaluation · '+(check.at?date(check.at):'Unavailable')+'</small>'+ (open.length?alerts(open):'')+'</article>'
  let html=''
- if(tab==='Overview')html=stats+chart()+monitor+'<article><div class="between"><h2>Recent activity</h2>'+btn('Full timeline','history')+'</div>'+timeline().slice(0,5).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t))).join('')+'</article>'
- if(tab==='History')html='<div class="row filters"><input id="search" type="search" placeholder="Search tank history" value="'+esc(query)+'"><select id="filter" aria-label="Filter">'+options(['All','Alerts','Dosing','Readings','Manual','Reef'],filter)+'</select></div><article id="feed">'+feed()+'</article>'
- if(tab==='Chemistry')html=stats+chart()+'<div class="grid">'+['ca_ppm','mg_ppm','reactor_ph','salt_raw','orp_mv'].map(k=>stat(metrics[k][0],s[k],metrics[k][1])).join('')+'</div><article><div class="between"><h2>Water tests</h2>'+btn('Log tests','journal',day())+'</div>'+entries('journal').sort((a,b)=>b[0].localeCompare(a[0])).map(([d,b])=>row(d,Object.entries(b).map(([k,v])=>k+' '+v).join(' · '),'',btn('Edit','journal',d))).join('')+'</article>'
- if(tab==='Intelligence')html=monitor+'<article><h2>Daily reviews</h2>'+entries('event').filter(([k])=>k.startsWith('review:')).reverse().slice(0,14).map(([,v])=>row(v.day,v.detail)).join('')+'<p class="note">Reviews sync when Reef Intelligence runs on Android.</p></article><article><h2>Resolved incidents</h2>'+alerts(inc.filter(i=>i.closed_at))+'</article>'
+ if(tab==='Overview')html=stats+reefMap()+chart()+monitor+'<article><div class="between"><h2>Recent activity</h2>'+btn('Full timeline','history')+'</div>'+timeline().slice(0,5).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t))).join('')+'</article>'
+ if(tab==='History')html=reefMap()+'<div class="row filters"><input id="search" type="search" placeholder="Search tank history" value="'+esc(query)+'"><select id="filter" aria-label="Filter">'+options(['All','Alerts','Dosing','Readings','Manual','Reef'],filter)+'</select></div><article id="feed">'+feed()+'</article>'
+ if(tab==='Chemistry')html=manualTests()+stats+chart()+'<div class="grid">'+['ca_ppm','mg_ppm','reactor_ph','salt_raw','orp_mv'].map(k=>stat(metrics[k][0],s[k],metrics[k][1])).join('')+'</div><article><div class="between"><h2>Water tests</h2>'+btn('Log tests','journal',day())+'</div>'+entries('journal').sort((a,b)=>b[0].localeCompare(a[0])).map(([d,b])=>row(d,Object.entries(b).map(([k,v])=>k+' '+v).join(' · '),'',btn('Edit','journal',d))).join('')+'</article>'
+ if(tab==='Intelligence')html=monitor+manualTests()+'<article><h2>Daily reviews</h2>'+entries('event').filter(([k])=>k.startsWith('review:')).reverse().slice(0,14).map(([,v])=>row(v.day,v.detail)).join('')+'<p class="note">Reviews sync when Reef Intelligence runs on Android.</p></article><article><h2>Resolved incidents</h2>'+alerts(inc.filter(i=>i.closed_at))+'</article>'
  if(tab==='Dosing'){
  const amounts=doseMap()
  html='<div class="pumpGrid">'+[...pumpData()].map(([id,p])=>{
@@ -211,7 +290,7 @@ function render(){
  }
  if(tab==='Equipment')html=monitor+'<div class="grid">'+(s.watts||[]).map((w,i)=>stat(channels.find(c=>c.did===([7,8,10][Math.floor(i/8)]+'_P'+(8+i%8)))?.label||'Outlet '+(i+1),w,'W',(s.amps?.[i]??'—')+' A')).join('')+'</div>'
  if(tab==='Maintenance')html='<article><div class="between"><h2>Maintenance log</h2>'+btn('Log maintenance','new')+'</div>'+timeline().filter(x=>x.cat.includes('Manual')).slice(0,80).map(x=>row(x.title,x.detail,x.t.length===10?x.t:date(x.t),x.action)).join('')+'</article>'
- if(tab==='Settings')html=connections()+'<article><h2>Connections</h2>'+row('Supabase',session.user.email,'Reader')+row('AquaWiz',readings().length+' measurements · '+pumpData().size+' pumps','Android sync')+row('Apex',s.observed_at?date(s.observed_at):'No data','Synology collector')+'<p>Open this page to refresh every 90 seconds. Keep Android connected to sync local data. Android credentials stay on your phone. Optional cloud logins are separate. Journal dates use Eastern time.</p></article>'
+ if(tab==='Settings')html='<article>'+syncHealth()+'</article>'+connections()+'<article><h2>Connections</h2>'+row('Supabase',session.user.email,'Reader')+row('AquaWiz',readings().length+' measurements · '+pumpData().size+' pumps','Android sync')+row('Apex',s.observed_at?date(s.observed_at):'No data','Synology collector')+'<p>Open this page to refresh every 90 seconds. Keep Android connected to sync local data. Android credentials stay on your phone. Optional cloud logins are separate. Journal dates use Eastern time.</p></article>'
  $('#view').innerHTML=html
  if($('#metric')){$('#metric').onchange=e=>{metric=e.target.value;plot()};$('#range').onchange=e=>{range=+e.target.value;plot()};plot()}
  if($('#search')){$('#search').oninput=e=>{query=e.target.value;show=60;$('#feed').innerHTML=feed()};$('#filter').onchange=e=>{filter=e.target.value;show=60;$('#feed').innerHTML=feed()}}
@@ -249,6 +328,14 @@ dialog.onclose=()=>{$('#fields').replaceChildren();$('#save').textContent='Save'
 $('#cancel').onclick=()=>dialog.close()
 $('#add').onclick=()=>edit('new')
 document.addEventListener('click',e=>{
+ const {span,focus,analyte:k}=e.target.dataset
+ if(span||focus||k){if(span)spanDays=+span;if(focus)focusDay=focus;if(k)analyte=k;render();return}
+ const graph=e.target.closest?.('.reefmap .ocean')
+ if(graph&&['Overview','History'].includes(tab)){
+  const box=graph.getBoundingClientRect(),x=(e.clientX-box.left)/box.width*620
+  if(x>=72&&x<610){focusDay=backDay(spanDays-1-Math.floor((x-72)*spanDays/538));render()}
+  return
+ }
  const {tab:t,act,key}=e.target.dataset
  if(t||act==='history'){tab=t||'History';render();window.scrollTo(0,0)}
  else if(act==='more'){show+=60;$('#feed').innerHTML=feed()}
