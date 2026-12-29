@@ -14,9 +14,9 @@ import java.time.ZoneId
 import kotlin.concurrent.thread
 
 class HomeDashboardView(context: Context, private val store: SecureStore) : ScrollView(context) {
-    private var reefCard: View? = null
+    private val reefCards = mutableListOf<View>()
     internal fun addReefCard(view: View) {
-        reefCard=view
+        reefCards.add(view)
         root.addView(view,full().apply { topMargin = dp(8) })
     }
 
@@ -112,7 +112,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) return
         // Keep the full original viewport for AquaWiz, regardless of the Apex card height.
-        val belowGraph = reefCard?.takeIf { it.visibility != GONE }?.let { it.measuredHeight + dp(8) } ?: 0
+        val belowGraph = reefCards.filter { it.visibility != GONE }.sumOf { it.measuredHeight + dp(8) }
         val nonChartHeight = root.measuredHeight - chart.measuredHeight - belowGraph
         val available = (measuredHeight - paddingTop - paddingBottom - nonChartHeight).coerceAtLeast(dp(175 + chart.extraHeightDp))
         if (chart.layoutParams.height != available) {
@@ -186,7 +186,7 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     }
     private fun buildSummary() {
         val hero = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL; background = DiagonalHero()
+            orientation = LinearLayout.HORIZONTAL; background = DiagonalHero(context)
             clipToOutline = true; setPadding(dp(1), dp(1), dp(1), dp(1))
         }
         val kh = ShimmerLayout(context).apply { readingPanels.add(this)
@@ -557,7 +557,10 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
     private fun fullHeight(height: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
     private fun full() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    private inner class DiagonalHero : Drawable() {
+}
+
+private class DiagonalHero(private val ctx:Context) : Drawable() {
+        private fun dp(v:Int)=AwUi.dp(ctx,v)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun draw(canvas: Canvas) {
             val box = RectF(bounds)
@@ -567,11 +570,46 @@ class HomeDashboardView(context: Context, private val store: SecureStore) : Scro
             val diagonal = Path().apply { moveTo(box.width() * 0.57f, 0f); lineTo(box.width(), 0f); lineTo(box.width(), box.height()); lineTo(box.width() * 0.43f, box.height()); close() }
             canvas.drawPath(diagonal, paint); canvas.restore()
             paint.shader = null
-            AwUi.drawBorder(canvas, box, dp(24).toFloat(), resources.displayMetrics.density)
+            AwUi.drawBorder(canvas, box, dp(24).toFloat(), ctx.resources.displayMetrics.density)
         }
         override fun setAlpha(alpha: Int) { paint.alpha = alpha }
         override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
         @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
         override fun getOutline(outline: android.graphics.Outline) { outline.setRoundRect(bounds, dp(24).toFloat()) }
+    }
+
+internal class SummaryHero(ctx:Context):LinearLayout(ctx){
+    private val values=mutableListOf<TextView>()
+    private val captions=mutableListOf<TextView>()
+    init {
+        background=DiagonalHero(ctx)
+        orientation=HORIZONTAL
+        for(i in 0..1){
+            val box=LinearLayout(ctx).apply{
+                orientation=VERTICAL
+                gravity=Gravity.CENTER_VERTICAL
+                val p=AwUi.dp(ctx,14)
+                setPadding(if(i==1)p+AwUi.dp(ctx,8) else p,p,if(i==0)p+AwUi.dp(ctx,8) else p,p)
+            }
+            val ink=if(i==0)AwUi.VALUE else Color.WHITE
+            val caption=AwUi.label(ctx,"",12f,true).apply{
+                setTextColor(if(i==0)AwUi.SECONDARY else Color.WHITE);maxLines=2
+            }
+            val value=AwUi.label(ctx,"",28f,true).apply{
+                setTextColor(ink)
+                // Horizontal scrolling makes TextView auto-size measure against an unbounded width.
+                // Measure against the actual half-card width, including the blue diagonal inset.
+                setSingleLine(false);maxLines=2;setHorizontallyScrolling(false)
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                gravity=Gravity.CENTER_VERTICAL
+                setAutoSizeTextTypeUniformWithConfiguration(11,28,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
+            captions.add(caption);values.add(value)
+            box.addView(caption);box.addView(value,AwUi.stacked(ctx,4,AwUi.dp(ctx,(44*ctx.resources.configuration.fontScale.coerceAtLeast(1f)).toInt())))
+            addView(box,LayoutParams(0,-2,1f))
+        }
+    }
+    fun show(a:String,x:String,b:String,y:String){
+        captions[0].text=a;values[0].text=x;captions[1].text=b;values[1].text=y
     }
 }

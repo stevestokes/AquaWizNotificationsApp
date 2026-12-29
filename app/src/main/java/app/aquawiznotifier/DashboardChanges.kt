@@ -6,7 +6,7 @@ internal object DashboardChanges {
         if (key in connectionKeys) return true
         return when (section) {
             "home" -> key in historyKeys || key.startsWith("summary_") || key.startsWith("dosing_container_")
-            "history" -> key in historyKeys || key.startsWith("measurement_note_")
+            "history", "timeline" -> key in historyKeys || key.startsWith("measurement_note_")
             else -> false
         }
     }
@@ -24,3 +24,4 @@ internal object DashboardChanges {
             items[after].measuredAt.toEpochMilli() - target) after-1 else after
     }
 }
+

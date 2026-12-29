@@ -43,11 +43,13 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
     private var animatedWidth: Int? = null
 
     init {
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setPadding(dp(6), dp(8), dp(6), dp(8))
         addView(pill, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         addItem("home", "Home", R.drawable.ic_nav_home)
+        addItem("timeline", "Timeline", R.drawable.ic_nav_timeline)
         addItem("history", "History", R.drawable.ic_nav_history)
         addItem("reef", "Reef", android.R.drawable.ic_menu_compass)
+        addItem("sentia", "Sentia", R.drawable.ic_nav_sentia)
         addItem("status", "Status", R.drawable.ic_nav_status)
         addItem("config", "Config", R.drawable.ic_nav_config)
         setStatusVisible(showStatus)
@@ -61,7 +63,8 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
         }
         val label = AwUi.label(context, name, 11f).apply {
             gravity = Gravity.CENTER
-            maxLines = 2
+            maxLines = 1
+            if (android.os.Build.VERSION.SDK_INT >= 26) setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val item = LinearLayout(context).apply {
@@ -69,7 +72,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             minimumHeight = dp(56)
-            setPadding(dp(3), dp(6), dp(3), dp(6))
+            setPadding(dp(1), dp(6), dp(1), dp(6))
             isClickable = true
             isFocusable = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -90,7 +93,7 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
             })
         }
         pill.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            setMargins(dp(4), 0, dp(4), 0)
+            setMargins(dp(1), 0, dp(1), 0)
         })
         items[section] = Item(section, item, icon, label)
     }
@@ -142,12 +145,12 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
     }
     override fun onDetachedFromWindow() { resizeAnimator?.cancel(); animatedWidth = null; super.onDetachedFromWindow() }
 
-    private fun desiredWidth(count: Int) = dp((64 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
+    private fun desiredWidth(count: Int) = dp((52 * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt()) * count + dp(16)
 
     fun setBottomInset(inset: Int) {
         if (bottomInset == inset) return
         bottomInset = inset
-        setPadding(dp(12), dp(8), dp(12), dp(8) + inset)
+        setPadding(dp(6), dp(8), dp(6), dp(8) + inset)
         invalidate()
     }
 
@@ -168,3 +171,4 @@ class BottomNavigationView(context: Context, showStatus: Boolean, private val on
 
     private fun dp(value: Int) = AwUi.dp(context, value)
 }
+

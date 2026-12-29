@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var store: SecureStore
 
     private lateinit var reef: ReefPanel
+    private lateinit var sentia: SentiaPanel
     private lateinit var homeSection: HomeDashboardView
     private lateinit var homeRefresh: PullRefreshView
     private lateinit var historyShimmer: ShimmerLayout
@@ -36,6 +37,7 @@ class MainActivity : Activity() {
     private var manualRefreshInFlight = false
     private lateinit var statusSection: View
     private lateinit var insights: ReefInsights
+    private lateinit var timelineSection: View
     private lateinit var historySection: View
     private lateinit var configSection: View
     private lateinit var bottomNavigation: BottomNavigationView
@@ -53,10 +55,13 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var historyList: ListView
-    private lateinit var historySummary: TextView
+    private lateinit var historySummary: SummaryHero
+    private lateinit var statusHero: SummaryHero
+    private lateinit var configHero: SummaryHero
     private lateinit var connectionState: TextView
     private lateinit var connectionDetails: TextView
     private lateinit var historyAdapter: HistoryAdapter
+    private lateinit var timeline: TankTimeline
     private var connecting = false
     private var webLoginOpen = false
 
@@ -67,7 +72,7 @@ class MainActivity : Activity() {
     private val refreshVisible = Runnable {
         if (observing) when (currentSection) {
             "home" -> homeSection.refreshFromLocal()
-            "history" -> updateHistory()
+            "history", "timeline" -> updateHistory()
             "reef" -> insights.refresh()
             "status" -> updateStatus()
             "config" -> updateConnectionState()
@@ -110,12 +115,28 @@ class MainActivity : Activity() {
         if (hadFutureAnchor && store.session() != null && !store.authPaused()) PollScheduler.start(this, true)
     }
 
+    private val webSync=object:Runnable {
+        override fun run(){
+            if(!observing)return
+            TankSync.start(this@MainActivity,store){
+                if(observing && ::timeline.isInitialized){
+                    updateHistory()
+                    sentia.reloadMaintenance()
+                    if(currentSection=="reef")insights.refresh(true)
+                }
+            }
+            uiHandler.postDelayed(this,60000L)
+        }
+    }
     override fun onResume() {
         super.onResume()
         if (checkAppearance()) return
         observing = true
+        uiHandler.post(webSync)
+        TankLog.changed={if(observing && (currentSection=="history" || currentSection=="timeline"))updateHistory()}
         store.observeChanges(changes,true)
         if (::reef.isInitialized) reef.resume()
+        if (::sentia.isInitialized) sentia.resume()
         refreshVisible.run()
         uiHandler.postDelayed(clockTick,300_000L)
     }
@@ -130,11 +151,14 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        TankLog.changed=null
         observing = false
+        uiHandler.removeCallbacks(webSync)
         store.observeChanges(changes,false)
         uiHandler.removeCallbacks(clockTick)
         uiHandler.removeCallbacks(refreshVisible)
         if (::reef.isInitialized) reef.pause()
+        if (::sentia.isInitialized) sentia.pause()
         super.onPause()
     }
 
@@ -239,11 +263,12 @@ class MainActivity : Activity() {
         }
 
         val content = SwipeNavigationLayout(this) { forward ->
-            val sections = listOf("home", "history", "reef", "status", "config").filter { it != "status" || store.showStatusTab() }
+            val sections = listOf("home", "timeline", "history", "reef", "sentia", "status", "config").filter { it != "status" || store.showStatusTab() }
             val next = sections.indexOf(currentSection) + if (forward) 1 else -1
             sections.getOrNull(next)?.let(::showSection)
         }
         reef = ReefPanel(this, store)
+        sentia = SentiaPanel(this, store)
         homeSection = HomeDashboardView(this, store)
         homeSection.addReefCard(reef.card)
         homeRefresh = PullRefreshView(this, { homeSection.canScrollVertically(-1) }, ::refreshMeasurements).apply {
@@ -251,8 +276,11 @@ class MainActivity : Activity() {
         }
         statusSection = buildStatusSection()
         historySection = buildHistorySection()
+        timelineSection = timeline.dashboard()
+        content.addView(timelineSection, FrameLayout.LayoutParams(-1,-1))
         insights = ReefInsights(this, store)
         content.addView(insights, FrameLayout.LayoutParams(-1,-1))
+        content.addView(sentia.page, FrameLayout.LayoutParams(-1,-1))
         configSection = buildConfigSection()
 
         content.addView(homeRefresh, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -267,7 +295,7 @@ class MainActivity : Activity() {
 
     private fun showSection(section: String) {
         val previous = currentSection
-        val views = linkedMapOf("home" to homeRefresh, "reef" to insights, "history" to historySection, "status" to statusSection, "config" to configSection)
+        val views = linkedMapOf("home" to homeRefresh, "timeline" to timelineSection, "history" to historySection, "reef" to insights, "sentia" to sentia.page, "status" to statusSection, "config" to configSection)
         val incoming = views[section] ?: return
         val outgoing = views[previous]
         val contentWidth = (incoming.parent as? View)?.width ?: 0
@@ -275,6 +303,7 @@ class MainActivity : Activity() {
         currentSection = section
         reef.section(section == "home")
         if(section=="reef") insights.refresh()
+        if(section=="sentia") sentia.onShown() else sentia.onHidden()
         hasSelectedSection = true
         views.values.forEach { view ->
             view.animate().cancel(); view.animate().withEndAction(null)
@@ -298,7 +327,8 @@ class MainActivity : Activity() {
         if (section == "config") updateConnectionState()
         if (section == "home") homeSection.onShown()
         if (section == "status") updateStatus()
-        if (section == "history") updateHistory()
+        timeline.visible = section == "timeline"
+        if (section == "history" || timeline.visible) updateHistory()
     }
 
     private fun buildStatusSection(): View {
@@ -306,22 +336,22 @@ class MainActivity : Activity() {
         val root = verticalRoot()
         scroll.addView(root)
 
-        root.addView(textView("AquaWiz Notifier", 26f))
-        root.addView(textView("Status", 20f))
-        root.addView(textView("Live monitoring state and recent activity.", 14f))
+        root.addView(AwUi.label(this,"Status",26f,true))
+        statusHero=SummaryHero(this)
+        root.addView(statusHero,AwUi.stacked(this,AwUi.SECTION_GAP))
 
-        status = textView("", 13f).apply {
+        status = AwUi.label(this,"",13f).apply {
+            background=AwUi.surface(this@MainActivity,radius=18)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setTextIsSelectable(true)
             movementMethod = ScrollingMovementMethod.getInstance()
             isVerticalScrollBarEnabled = true
         }
         root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)).apply {
-            topMargin = dp(8)
+            topMargin = dp(AwUi.SECTION_GAP)
         })
 
-        val checkNow = Button(this).apply {
-            text = "Check now"
+        val checkNow = AwUi.button(this,"Check now",true).apply {
             setOnClickListener {
                 if (store.authPaused()) {
                     toast("Monitoring is paused after an AquaWiz session conflict")
@@ -335,28 +365,49 @@ class MainActivity : Activity() {
                 updateStatus()
             }
         }
-        root.addView(checkNow, full())
+        root.addView(checkNow, AwUi.stacked(this,AwUi.SECTION_GAP))
         return scroll
     }
 
     private fun buildHistorySection(): View {
-        val root = verticalRoot().apply { setBackgroundColor(AwUi.BACKGROUND) }
-        root.addView(AwUi.label(this, "History", 24f, true), full())
-        historySummary = AwUi.label(this, "", 12f).apply { setTextColor(AwUi.MUTED) }
-        root.addView(historySummary, full().apply { bottomMargin = dp(12) })
+        val root = verticalRoot().apply { setBackgroundColor(AwUi.HOME_BACKGROUND) }
+        
+        historySummary = SummaryHero(this)
+        
         historyAdapter = HistoryAdapter(this, store) {
             updateHistory()
             homeSection.refreshFromLocal()
         }
-        historyList = ListView(this).apply {
-            adapter = historyAdapter; dividerHeight = 0; selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-            background = AwUi.surface(this@MainActivity, radius = 14, border = false); clipToOutline = true
-            setOnItemClickListener { _, _, position, _ ->
-                val (serial, measurement) = historyAdapter.measurementAt(position) ?: return@setOnItemClickListener
-                MeasurementNoteDialog(this@MainActivity, serial, measurement, store, ::updateHistory).show()
+        timeline=TankTimeline(this,store,historySummary,historyAdapter)
+        root.addView(timeline.toolbar(),full())
+        root.addView(historySummary,AwUi.stacked(this,AwUi.SECTION_GAP))
+        val syncStatus=AwUi.label(this,TankSync.historyStatus(this,store),12f).apply { setTextColor(AwUi.MUTED) }
+        val syncNow=AwUi.button(this,"Sync Now").apply { textSize=12f }
+        root.addView(LinearLayout(this).apply {
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(syncStatus,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(AwUi.CONTROL_GAP)})
+            addView(syncNow,LinearLayout.LayoutParams(-2,-2))
+        },AwUi.stacked(this,AwUi.SECTION_GAP))
+        syncNow.setOnClickListener {
+            syncNow.isEnabled=false
+            syncStatus.text="Downloading shared history…"
+            TankSync.downloadHistory(this,store) { message ->
+                if(!isDestroyed && !isFinishing) {
+                    syncStatus.text=message
+                    syncNow.isEnabled=true
+                    updateHistory()
+                }
             }
         }
-        val empty = AwUi.label(this, "No measurements or calibrations stored yet.", 15f).apply { setPadding(0, dp(24), 0, 0) }
+        root.addView(timeline.controls(),AwUi.stacked(this,AwUi.SECTION_GAP))
+        historyList = ListView(this).apply {
+            adapter = timeline; divider=android.graphics.drawable.ColorDrawable(AwUi.BORDER); dividerHeight = dp(1); selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            background = AwUi.surface(this@MainActivity, radius = 14, border = false); clipToOutline = true
+            setOnItemClickListener { _, _, position, _ ->
+                timeline.open(position,::updateHistory)
+            }
+        }
+        val empty = AwUi.label(this, "No events here yet. Try another filter or log an event.", 15f).apply { setPadding(0, dp(24), 0, 0) }
         root.addView(empty)
         historyList.emptyView = empty
         historyShimmer = ShimmerLayout(this, 16).apply { orientation = LinearLayout.VERTICAL }
@@ -396,9 +447,11 @@ class MainActivity : Activity() {
 
     private fun buildConfigSection(): View {
         val scroll = ScrollView(this)
-        val root = verticalRoot().apply { setBackgroundColor(AwUi.BACKGROUND) }
+        val root = verticalRoot().apply { setBackgroundColor(AwUi.HOME_BACKGROUND) }
         scroll.addView(root)
-        root.addView(AwUi.label(this, "Config", 24f, true), full().apply { bottomMargin = dp(12) })
+        root.addView(AwUi.label(this, "Config", 26f, true))
+        configHero=SummaryHero(this)
+        root.addView(configHero,AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val account = sectionCard("AquaWiz connection")
         connectionState = AwUi.label(this, "", 16f, true)
@@ -433,11 +486,12 @@ class MainActivity : Activity() {
             setOnClickListener { settingsVisible(settings.visibility != View.VISIBLE) }
         }, full())
         account.addView(settings, full())
-        root.addView(account, full().apply { bottomMargin = dp(12) })
+        root.addView(account, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val integrations = sectionCard("Optional integrations")
         reef.configure(integrations)
-        root.addView(integrations, full().apply { bottomMargin = dp(12) })
+        sentia.configure(integrations)
+        root.addView(integrations, AwUi.stacked(this,AwUi.SECTION_GAP))
         val appearance = sectionCard("Appearance")
         appearance.addView(AwUi.label(this, "Choose a fixed theme or follow your phone's dark mode setting.", 12f), full())
         val appearanceModes = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
@@ -455,7 +509,7 @@ class MainActivity : Activity() {
             }, full())
         }
         appearance.addView(appearanceModes, full())
-        root.addView(appearance, full().apply { bottomMargin = dp(12) })
+        root.addView(appearance, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val notifications = sectionCard("Notification details")
         notifications.addView(AwUi.label(this, "KH and pH are always included. Choose additional values.", 12f), full())
@@ -465,7 +519,7 @@ class MainActivity : Activity() {
         notifications.addView(phOpenAirCheck, full()); notifications.addView(deltaPhCheck, full()); notifications.addView(doseCheck, full())
         reef.notificationOptions(notifications)
         notifications.addView(AwUi.button(this, "Test notification").apply { setOnClickListener { Notifier.test(this@MainActivity) } }, full())
-        root.addView(notifications, full().apply { bottomMargin = dp(12) })
+        root.addView(notifications, AwUi.stacked(this,AwUi.SECTION_GAP))
 
         val actions = sectionCard("App")
         actions.addView(AwUi.label(this, "Version " + BuildConfig.VERSION_NAME, 12f), full())
@@ -493,7 +547,7 @@ class MainActivity : Activity() {
                 toast("Stopped"); showSection("config"); updateStatus()
             }
         }, full())
-        root.addView(actions, full())
+        root.addView(actions, AwUi.stacked(this,AwUi.SECTION_GAP))
         root.addView(textView("Made by Biff0rz · Reef2Reef: https://www.reef2reef.com/members/biff0rz.154703/", 11f).apply {
             autoLinkMask = Linkify.WEB_URLS; movementMethod = LinkMovementMethod.getInstance(); linksClickable = true
         }, full())
@@ -504,8 +558,8 @@ class MainActivity : Activity() {
     }
     private lateinit var connectionEditors: LinearLayout
     private fun settingsVisible(visible: Boolean) { connectionEditors.visibility = if (visible) View.VISIBLE else View.GONE }
-    private fun sectionCard(title: String) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; background = AwUi.surface(this@MainActivity)
+    private fun sectionCard(title: String):LinearLayout = HeroCardLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(16), dp(16), dp(16))
         addView(AwUi.label(this@MainActivity, title, 17f, true), full().apply { topMargin = 0; bottomMargin = dp(6) })
     }
@@ -517,6 +571,7 @@ class MainActivity : Activity() {
     private fun updateConnectionState() {
         if (!::connectionState.isInitialized) return
         val session = store.session()
+        configHero.show("AquaWiz",when { store.authPaused()->"Paused";session==null->"Offline";else->"Signed in" },"Controller",store.selectedDevice()?:"—")
         connectionState.text = when { store.authPaused() -> "Session expired · reconnect"; session == null -> "Not connected"; else -> "Connected" }
         connectionState.setTextColor(if (session != null && !store.authPaused()) AwUi.SUCCESS else AwUi.INK)
         connectionDetails.text = listOfNotNull(session?.username, store.selectedDevice(),
@@ -525,7 +580,7 @@ class MainActivity : Activity() {
 
     private fun verticalRoot() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(20), dp(20), dp(24))
+        setPadding(dp(16), dp(12), dp(16), dp(16))
     }
 
     private fun textView(label: String, size: Float = 16f) = TextView(this).apply {
@@ -545,7 +600,7 @@ class MainActivity : Activity() {
     private fun selectInitialSection(restoredSection: String? = null) {
         val configured = store.session()?.accessToken?.isNotBlank() == true && !store.selectedDevice().isNullOrBlank()
         val restored = restoredSection?.takeIf {
-            it in listOf("home", "history", "reef", "config") || (it == "status" && store.showStatusTab())
+            it in listOf("home", "timeline", "history", "reef", "sentia", "config") || (it == "status" && store.showStatusTab())
         }
         showSection(if (configured && !store.authPaused()) restored ?: "home" else "config")
     }
@@ -694,6 +749,7 @@ class MainActivity : Activity() {
         if (!::status.isInitialized) return
 
         val session = store.session()
+        statusHero.show("Account",when{store.authPaused()->"Paused";session==null->"Offline";else->"Signed in"},"Version",BuildConfig.VERSION_NAME)
         val lines = mutableListOf<String>()
 
         lines += "App version: " + BuildConfig.VERSION_NAME
@@ -747,17 +803,9 @@ class MainActivity : Activity() {
         }
     }
 
+    internal fun logWaterTest()=insights.journalFromHistory()
     private fun updateHistory() {
-        if (::historyAdapter.isInitialized) {
-            val readings = store.measurementHistory()
-            historyAdapter.submit(readings)
-            val events = store.calibrationEvents()
-            val deleted = store.deletedHistoryRecords()
-            val deletedCount = readings.count { (serial, m) -> store.measurementHistoryKey(serial, m) in deleted } +
-                events.count { store.calibrationHistoryKey(it) in deleted }
-            historySummary.text = readings.size.toString() + " readings · " + events.size + " calibrations" +
-                (if (deletedCount > 0) " · $deletedCount deleted" else "") + " · Newest first"
-        }
+        if (::timeline.isInitialized) timeline.refresh()
     }
 
     private fun requestNotifications() {
@@ -774,7 +822,7 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply {
-        topMargin = dp(6)
+        topMargin = dp(AwUi.CONTROL_GAP)
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -783,3 +831,4 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 }
+
