@@ -1,0 +1,16 @@
+{
+  "components": {
+    "apex": null,
+    "fusion": {
+      "generation": 1,
+      "sha256": {
+        "adapter.py": "6d9f832d2f57773de6a3b9c69066621107fc3e7917838e6ba3670ae57288b4c1",
+        "fusion.py": "e817b7ac7428743ed7bce07447b9b8b245a77f4e0462c287d2eb666c009491ef",
+        "manual_sync.py": "0321a22405ea56732787e1144c2be0c3688ba076a4ab783b86a2d8260a85cb14",
+        "transport.py": "38f18578f90031fbe703a56ff6d767736f7e7c65537fcd8c639cba689fdb77de"
+      },
+      "version": "1.0.0"
+    }
+  },
+  "format": 1
+}
