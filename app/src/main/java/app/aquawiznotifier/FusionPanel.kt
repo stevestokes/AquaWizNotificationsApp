@@ -98,6 +98,11 @@ internal fun LinearLayout.manualPanel(f:JSONObject,k:String="Alk"){
     }
     line("Fusion · "+state,true)
     line(if(h==null)"Last import · "+stampOf(f.optString("imported")) else "Last success · "+stampOf(h.optString("success")))
+    if(h!=null && !h.isNull("version")) {
+        val v=h.optString("version")
+        val apex=if(h.isNull("apex_version"))"" else h.optString("apex_version")
+        if(v.isNotBlank())line("Collector · "+v+(if(apex.isNotBlank())" · Apex "+apex else ""))
+    }
     choices(listOf("Alk","Ca","Mg","NO3","PO4"),k){manualPanel(f,it)}
     val rows=f.rows("points").filter{it.optString("k")==k}.reversed()
     if(rows.isEmpty()){line("No Fusion tests yet");return}

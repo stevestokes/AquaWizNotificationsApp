@@ -285,7 +285,7 @@ function reefMap(){
 }
 function syncHealth(){
  const f=report.fusion||{},h=f.health
- return row('Apex Fusion',h?'Last success · '+(h.success?date(h.success):'None yet'):f.imported?'Last import · '+date(f.imported):'No import yet',!h?'Awaiting collector update':h.state==='login'?'Check sign-in':h.state!=='ok'?'Check failed':Date.now()-Date.parse(h.success)<2100000?'Connected':'Overdue')
+ return row('Apex Fusion',h?'Last success · '+(h.success?date(h.success):'None yet')+(h.version?' · Collector '+h.version:'')+(h.apex_version?' · Apex '+h.apex_version:''):f.imported?'Last import · '+date(f.imported):'No import yet',!h?'Awaiting collector update':h.state==='login'?'Check sign-in':h.state!=='ok'?'Check failed':Date.now()-Date.parse(h.success)<2100000?'Connected':'Overdue')
 }
 function manualTests(){
  const f=report.fusion||{},k=analyte,all=f.points||[],a=all.filter(p=>p.k===k),last=a[0],flag=f.flags?.[k],unit=k==='Alk'?' dKH':' ppm'
